@@ -17,6 +17,8 @@
   const AVATAR_COLORS = ['noite', 'latao', 'areia', 'marfim', 'tinta'];
   // estilo do avatar ('' = inicial do nome)
   const AVATAR_ICONS = ['mulher', 'homem', 'pessoa'];
+  // lembrete: minutos antes do horário da tarefa
+  const REMIND_OPTIONS = [0, 5, 10, 15, 30, 60, 120];
   const PRESETS = {
     '24x72': { work: 1, rest: 3 },
     '24x48': { work: 1, rest: 2 },
@@ -136,12 +138,15 @@
     if (!t || typeof t !== 'object') return null;
     const title = cleanText(t.title, LIMITS.title);
     if (!title) return null;
-    return {
+    const out = {
       id: isId(t.id) ? t.id : newId(prefix),
       time: isTimeStr(t.time) ? t.time : '',
       title,
       detail: cleanText(t.detail, LIMITS.detail)
     };
+    // lembrete só faz sentido com horário; minutos antes do horário
+    if (out.time && REMIND_OPTIONS.includes(t.remind)) out.remind = t.remind;
+    return out;
   }
   function sanitizeList(list, prefix, max) {
     if (!Array.isArray(list)) return [];
@@ -369,6 +374,66 @@
     return { done, total: tasks.length, pct: tasks.length ? Math.round((done / tasks.length) * 100) : 0 };
   }
 
+  // ---------- Lembretes ----------
+  // Momento (Date local) em que o lembrete de uma tarefa deve tocar.
+  function reminderAt(date, task) {
+    if (!task.time || !REMIND_OPTIONS.includes(task.remind)) return null;
+    const [h, m] = task.time.split(':').map(Number);
+    const d = parseDate(date); d.setHours(h, m - task.remind, 0, 0);
+    return d;
+  }
+  function reminderKey(date, task) { return `${date}|${task.id}|${task.time}|${task.remind}`; }
+  // Lembretes que já deveriam ter tocado nos últimos `graceMin` minutos e ainda não tocaram.
+  // Tarefas concluídas ou adiadas não avisam. Olha ontem/hoje/amanhã por causa da virada do dia.
+  function dueReminders(data, now, notified, graceMin) {
+    const grace = (graceMin == null ? 10 : graceMin) * 60000;
+    const today = toDateStr(now), out = [];
+    for (const date of [addDays(today, -1), today, addDays(today, 1)]) {
+      for (const t of tasksForDay(data, date)) {
+        if (t.status === 'done') continue;
+        const at = reminderAt(date, t);
+        if (!at) continue;
+        const diff = now - at, key = reminderKey(date, t);
+        if (diff >= 0 && diff <= grace && !(notified && notified.has(key))) out.push({ key, date, task: t, at });
+      }
+    }
+    return out.sort((a, b) => a.at - b.at);
+  }
+  function remindLabel(min) {
+    return min === 0 ? 'Na hora' : min < 60 ? `${min} min antes` : `${min / 60} h antes`;
+  }
+
+  // ---------- Exportar para a agenda do celular (iCalendar / .ics) ----------
+  function icsEscape(s) { return String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); }
+  function icsFold(line) { // linhas de no máx. 75 caracteres (RFC 5545)
+    const parts = []; let rest = line;
+    while (rest.length > 74) { parts.push(rest.slice(0, 74)); rest = ' ' + rest.slice(74); }
+    parts.push(rest); return parts.join('\r\n');
+  }
+  function buildICS(events, stamp) {
+    const st = stamp || new Date();
+    const dtstamp = st.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Revezo//Rotina//PT-BR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+    for (const { date, task } of events) {
+      if (!isDateStr(date) || !task || !task.title) continue;
+      const d = date.replace(/-/g, '');
+      lines.push('BEGIN:VEVENT', `UID:${task.id}-${d}@revezo`, `DTSTAMP:${dtstamp}`);
+      if (task.time) {
+        lines.push(`DTSTART:${d}T${task.time.replace(':', '')}00`, 'DURATION:PT30M');
+      } else {
+        lines.push(`DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${addDays(date, 1).replace(/-/g, '')}`);
+      }
+      lines.push(`SUMMARY:${icsEscape(task.title)}`);
+      if (task.detail) lines.push(`DESCRIPTION:${icsEscape(task.detail)}`);
+      if (task.time && REMIND_OPTIONS.includes(task.remind)) {
+        lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEscape(task.title)}`, `TRIGGER:-PT${task.remind}M`, 'END:VALARM');
+      }
+      lines.push('END:VEVENT');
+    }
+    lines.push('END:VCALENDAR');
+    return lines.map(icsFold).join('\r\n') + '\r\n';
+  }
+
   return {
     DATA_VERSION, DAY_TYPES, STATUSES, MODES, AVATAR_COLORS, AVATAR_ICONS, PRESETS, LIMITS, SUGGESTIONS, MONTHS, WEEK_SHORT,
     toDateStr, parseDate, isDateStr, isTimeStr, addDays, daysBetween, fmtDM, weekdayShort, weekdayLong, joinPt,
@@ -376,6 +441,7 @@
     defaultTemplates, defaultSettings, emptyData, freshData,
     sanitizeData, pruneHistory, canonical, hash, resolveSync, presetFor,
     isVacation, autoType, dayType, cycleInfo, nextShifts, scaleLabel,
-    getState, tasksForDay, setStatus, postpone, progress
+    getState, tasksForDay, setStatus, postpone, progress,
+    REMIND_OPTIONS, reminderAt, reminderKey, dueReminders, remindLabel, buildICS
   };
 });

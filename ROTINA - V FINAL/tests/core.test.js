@@ -197,3 +197,62 @@ test('estilo do avatar: aceita só mulher, homem ou pessoa', () => {
   d.settings.avatarIcon = '<svg onload=alert(1)>';
   assert.equal(C.sanitizeData(d).settings.avatarIcon, '');
 });
+
+test('lembrete: só com horário e valores permitidos', () => {
+  const d = C.freshData('A', 'similar');
+  d.templates.comum = [
+    { id: 'a', time: '09:00', title: 'Com lembrete', remind: 15 },
+    { id: 'b', time: '', title: 'Sem horário', remind: 15 },
+    { id: 'c', time: '10:00', title: 'Valor estranho', remind: 7 },
+    { id: 'e', time: '10:00', title: 'Texto', remind: '15' }
+  ];
+  const s = C.sanitizeData(d).templates.comum;
+  assert.equal(s[0].remind, 15);
+  assert.equal('remind' in s[1], false);
+  assert.equal('remind' in s[2], false);
+  assert.equal('remind' in s[3], false);
+  assert.equal(C.remindLabel(0), 'Na hora');
+  assert.equal(C.remindLabel(15), '15 min antes');
+  assert.equal(C.remindLabel(60), '1 h antes');
+});
+
+test('lembretes devidos: janela, concluídas, já avisados e virada do dia', () => {
+  const d = C.sanitizeData(C.freshData('A', 'similar'));
+  d.templates.comum = [
+    { id: 'a', time: '09:00', title: 'Remédio', detail: '', remind: 15 },
+    { id: 'b', time: '09:00', title: 'Na hora', detail: '', remind: 0 },
+    { id: 'c', time: '00:05', title: 'Madrugada', detail: '', remind: 10 }
+  ];
+  const at = (s) => new Date(s);
+  assert.deepEqual(C.dueReminders(d, at('2026-12-01T08:44:00'), new Set()).map(x => x.task.id), []);
+  assert.deepEqual(C.dueReminders(d, at('2026-12-01T08:45:00'), new Set()).map(x => x.task.id), ['a']);
+  assert.deepEqual(C.dueReminders(d, at('2026-12-01T08:54:00'), new Set()).map(x => x.task.id), ['a']);
+  assert.deepEqual(C.dueReminders(d, at('2026-12-01T09:00:00'), new Set()).map(x => x.task.id), ['b']); // 'a' passou da tolerância
+  assert.deepEqual(C.dueReminders(d, at('2026-12-01T09:30:00'), new Set()).map(x => x.task.id), []); // passou da tolerância
+  const key = C.reminderKey('2026-12-01', d.templates.comum[0]);
+  assert.deepEqual(C.dueReminders(d, at('2026-12-01T08:50:00'), new Set([key])).map(x => x.task.id), []);
+  C.setStatus(d, '2026-12-01', 'b', 'done');
+  assert.deepEqual(C.dueReminders(d, at('2026-12-01T09:00:00'), new Set()).map(x => x.task.id), []);
+  // 00:05 com 10 min de antecedência toca às 23:55 do dia anterior
+  const late = C.dueReminders(d, at('2026-12-01T23:56:00'), new Set());
+  assert.deepEqual(late.map(x => [x.task.id, x.date]), [['c', '2026-12-02']]);
+});
+
+test('arquivo de agenda (.ics) com alarme e texto escapado', () => {
+  const ics = C.buildICS([
+    { date: '2026-12-10', task: { id: 'x1', time: '14:30', title: 'Consulta; retorno, sala 2', detail: 'linha1\nlinha2', remind: 30 } },
+    { date: '2026-12-11', task: { id: 'x2', time: '', title: 'Dia todo' } },
+    { date: 'invalida', task: { id: 'x3', time: '10:00', title: 'Ignorada' } }
+  ], new Date('2026-12-01T12:00:00Z'));
+  assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\n'));
+  assert.ok(ics.includes('DTSTART:20261210T143000'));
+  assert.ok(ics.includes(String.raw`SUMMARY:Consulta\; retorno\, sala 2`));
+  assert.ok(ics.includes(String.raw`DESCRIPTION:linha1\nlinha2`));
+  assert.ok(ics.includes('TRIGGER:-PT30M'));
+  assert.ok(ics.includes('DTSTART;VALUE=DATE:20261211'));
+  assert.ok(ics.includes('DTEND;VALUE=DATE:20261212'));
+  assert.ok(!ics.includes('Ignorada'));
+  assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 2);
+  assert.equal((ics.match(/BEGIN:VALARM/g) || []).length, 1);
+  assert.ok(ics.split('\r\n').every(l => l.length <= 75));
+});

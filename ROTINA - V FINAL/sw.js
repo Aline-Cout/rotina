@@ -3,14 +3,14 @@
  * só quando não há conexão. Nunca guarda respostas da API do Firebase
  * (contas e dados), apenas os arquivos do app, o SDK e as fontes.
  */
-const VERSION = 'revezo-1.0.3';
+const VERSION = 'revezo-1.0.4';
 const SHELL = [
   'ROTINA.html',
   'PRIVACIDADE.html',
-  'styles.css?v=revezo-1.0.3',
-  'core.js?v=revezo-1.0.3',
-  'app.js?v=revezo-1.0.3',
-  'firebase-config.js?v=revezo-1.0.3',
+  'styles.css?v=revezo-1.0.4',
+  'core.js?v=revezo-1.0.4',
+  'app.js?v=revezo-1.0.4',
+  'firebase-config.js?v=revezo-1.0.4',
   'manifest.webmanifest',
   'icons/icon.svg',
   'icons/icon-192.png'
@@ -60,5 +60,16 @@ self.addEventListener('fetch', event => {
       }
       throw err;
     }
+  })());
+});
+
+// Toque na notificação de lembrete: volta para o app (ou abre, se estiver fechado).
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const target = new URL('ROTINA.html', self.registration.scope).href;
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of all) { if (c.url.startsWith(self.registration.scope) && 'focus' in c) return c.focus(); }
+    if (self.clients.openWindow) return self.clients.openWindow(target);
   })());
 });

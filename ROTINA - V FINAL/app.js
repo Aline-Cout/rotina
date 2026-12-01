@@ -34,7 +34,8 @@ const store = {
 const TYPE_NAME = { plantao: 'Plantão', folga: 'Folga', comum: 'Dia comum' };
 const MODE_NAME = { escala: 'Trabalho em escala', similar: 'Parecidos entre si', unsure: 'Ainda não sei' };
 const STATUS_NAME = { todo: 'A fazer', doing: 'Em foco', done: 'Feito' };
-const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+const ICON_BELL = '<svg class="bell" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></svg>';
+const ICON_TRASH ='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
 
 // ---------- Estado ----------
 let data = C.emptyData();
@@ -606,9 +607,10 @@ function renderHoje() {
   $('nextDays').innerHTML = `<p class="eyebrow" id="nextDaysTitle">PRÓXIMOS DIAS</p>${rows}`;
 }
 function taskCard(x, date, st) {
-  const label = `${x.title}${x.time ? ', ' + x.time : ''}. ${STATUS_NAME[st]}. Toque para mover.`;
+  const bell = x.time && x.remind !== undefined;
+  const label = `${x.title}${x.time ? ', ' + x.time : ''}${bell ? ', lembrete ' + C.remindLabel(x.remind).toLowerCase() : ''}. ${STATUS_NAME[st]}. Toque para mover.`;
   return `<button type="button" class="card-task ${st}${x.extra ? ' extra' : ''}" data-task="${esc(x.id)}" data-date="${date}" aria-label="${esc(label)}">
-    ${x.time ? `<span class="t-time">${esc(x.time)}</span>` : ''}<span class="t-title">${esc(x.title)}</span>${x.detail ? `<span class="t-detail">${esc(x.detail)}</span>` : ''}<i class="t-mark" aria-hidden="true"></i></button>`;
+    ${x.time ? `<span class="t-time">${esc(x.time)}${bell ? ICON_BELL : ''}</span>` : ''}<span class="t-title">${esc(x.title)}</span>${x.detail ? `<span class="t-detail">${esc(x.detail)}</span>` : ''}<i class="t-mark" aria-hidden="true"></i></button>`;
 }
 function findTask(date, id) { return C.tasksForDay(data, date).find(x => x.id === id); }
 function moveTask(date, id, status, announce) {
@@ -623,12 +625,14 @@ function openMoveSheet(date, id) {
     eyebrow: 'MOVER CARTÃO', title: task.title,
     html: `<div class="opt-list">${opt('todo')}${opt('doing')}${opt('done')}
       <button type="button" class="opt" data-sheet="postpone"><span>Adiar para amanhã</span></button>
+      <button type="button" class="opt" data-sheet="agenda"><span>Adicionar à agenda do celular<small>${task.time && task.remind !== undefined ? `Com alarme ${C.remindLabel(task.remind).toLowerCase()}` : 'Avisa mesmo com o Revezo fechado'}</small></span></button>
       ${task.extra ? '<button type="button" class="opt" data-sheet="edit"><span>Editar tarefa</span></button><button type="button" class="opt danger" data-sheet="delete"><span>Excluir tarefa</span></button>' : ''}
       </div><div class="sheet-actions"><button type="button" class="btn btn-sand" data-sheet="close">Cancelar</button></div>`,
     on: {
       move: el => { closeSheet(); if (el.dataset.status !== task.status) moveTask(date, id, el.dataset.status, true); },
       postpone: () => { closeSheet(); const moved = C.postpone(data, date, id); if (moved) { save(); renderHoje(); toast('Adiada para amanhã.'); } },
-      edit: () => openTaskForm({ title: 'Editar tarefa', task, onSave: v => { const list = data.dayExtras[date] || []; const it = list.find(z => z.id === id); if (it) Object.assign(it, v); save(); renderHoje(); } }),
+      edit: () => openTaskForm({ title: 'Editar tarefa', task, onSave: v => { const list = data.dayExtras[date] || []; const it = list.find(z => z.id === id); if (it) applyTask(it, v); save(); renderHoje(); } }),
+      agenda: () => { closeSheet(); exportToCalendar([{ date, task }], `revezo-${C.fmtDM(date).replace('/', '-')}-${task.title}`); },
       delete: () => {
         closeSheet();
         const list = data.dayExtras[date] || []; const idx = list.findIndex(z => z.id === id); if (idx < 0) return;
@@ -639,6 +643,84 @@ function openMoveSheet(date, id) {
     }
   });
 }
+// Atualiza campos de uma tarefa; lembrete removido quando o formulário não traz um.
+function applyTask(target, v) { delete target.remind; Object.assign(target, v); }
+
+// ============================================================
+// Lembretes (notificações locais) e agenda do celular
+// ============================================================
+// Os lembretes rodam no próprio aparelho, enquanto o app está aberto (mesmo minimizado).
+// Nada é enviado a servidores. Para avisar com o app fechado: "Adicionar à agenda do celular".
+const NOTIFY_KEY = 'revezo:notify', NOTIFIED_KEY = 'revezo:notified';
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const notifySupported = () => 'Notification' in window;
+const notifyOn = () => notifySupported() && Notification.permission === 'granted' && store.get(NOTIFY_KEY) === true;
+let offeredNotify = false;
+function notifyStatus() {
+  if (!notifySupported()) return { text: isIOS && !isStandalone() ? 'No iPhone, adicione o Revezo à tela inicial para ativar' : 'Este navegador não mostra notificações', action: null };
+  if (Notification.permission === 'denied') return { text: 'Bloqueados no navegador. Libere nas permissões do site.', action: null };
+  if (notifyOn()) return { text: 'Ativados neste aparelho', action: 'Desativar' };
+  return { text: 'Desativados neste aparelho', action: 'Ativar' };
+}
+async function enableNotifications() {
+  if (!notifySupported()) { toast(notifyStatus().text); return false; }
+  let perm = Notification.permission;
+  if (perm === 'default') { try { perm = await Notification.requestPermission(); } catch (e) { perm = 'denied'; } }
+  if (perm !== 'granted') { toast('Sem permissão para notificar. Você pode liberar nas configurações do site.'); if (currentView === 'ajustes') renderAjustes(); return false; }
+  store.set(NOTIFY_KEY, true);
+  showSystemNotification('Lembretes ativados', 'Vamos avisar no horário das atividades com lembrete.', 'revezo-teste');
+  toast('Lembretes ativados neste aparelho.');
+  if (currentView === 'ajustes') renderAjustes();
+  checkReminders();
+  return true;
+}
+function disableNotifications() { store.set(NOTIFY_KEY, false); toast('Lembretes desativados neste aparelho.'); if (currentView === 'ajustes') renderAjustes(); }
+function offerNotifications() {
+  if (notifyOn() || offeredNotify || !notifySupported() || Notification.permission === 'denied') return;
+  offeredNotify = true;
+  setTimeout(() => openSheet({
+    eyebrow: 'LEMBRETES', title: 'Quer receber o aviso?',
+    html: `<p class="muted">Ative as notificações para o Revezo avisar no horário. Elas funcionam com o app aberto, mesmo minimizado.</p>
+      <p class="hint">Para ser avisado com o app fechado, use “Adicionar à agenda do celular” no cartão da atividade.</p>
+      <div class="sheet-actions"><button type="button" class="btn btn-night" data-sheet="on">Ativar notificações</button><button type="button" class="btn btn-sand" data-sheet="close">Agora não</button></div>`,
+    on: { on: () => { closeSheet(); enableNotifications(); } }
+  }), 250);
+}
+function showSystemNotification(title, body, tag) {
+  const opts = { body, tag, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', lang: 'pt-BR', data: { url: location.href.split('#')[0] } };
+  const fallback = () => { try { new Notification(title, opts); } catch (e) { /* Android exige service worker */ } };
+  if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+    navigator.serviceWorker.getRegistration().then(reg => { if (reg && reg.showNotification) reg.showNotification(title, opts).catch(fallback); else fallback(); }).catch(fallback);
+  } else fallback();
+}
+function checkReminders() {
+  if ($('app').hidden) return;
+  const notified = new Set(store.get(NOTIFIED_KEY) || []);
+  const due = C.dueReminders(data, new Date(), notified);
+  if (!due.length) return;
+  due.forEach(r => notified.add(r.key));
+  store.set(NOTIFIED_KEY, [...notified].slice(-300));
+  for (const r of due) {
+    const when = r.task.remind === 0 ? `Agora, ${r.task.time}` : `${C.remindLabel(r.task.remind).replace(' antes', '')} · às ${r.task.time}`;
+    const body = r.date === today() ? when : `${when} de ${C.weekdayLong(r.date)}`;
+    const focused = document.visibilityState === 'visible' && document.hasFocus();
+    if (notifyOn() && !focused) showSystemNotification(r.task.title, body + (r.task.detail ? `\n${r.task.detail}` : ''), r.key);
+    if (document.visibilityState === 'visible') { toast(`Lembrete: ${r.task.title} · ${when}`); if (navigator.vibrate) try { navigator.vibrate([60, 40, 60]); } catch (e) { /* ignore */ } }
+  }
+}
+function exportToCalendar(events, name) {
+  const list = events.filter(e => e.task && e.task.title);
+  if (!list.length) { toast('Nada para adicionar à agenda.'); return; }
+  const ics = C.buildICS(list);
+  const safe = (name || 'revezo-agenda').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9-]+/g, '-').replace(/-+/g, '-').slice(0, 60).replace(/-$/, '');
+  const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
+  const a = document.createElement('a'); a.href = url; a.download = `${safe || 'revezo-agenda'}.ics`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  toast(list.length === 1 ? 'Abra o arquivo para incluir na sua agenda.' : `Abra o arquivo para incluir ${list.length} atividades na sua agenda.`);
+}
+
 // Atividade avulsa em um dia específico (hoje, pelo quadro, ou qualquer dia, pelo calendário).
 function dayLabel(d) { return d === today() ? 'hoje' : d === C.addDays(today(), 1) ? 'amanhã' : `${C.weekdayLong(d)}, ${C.fmtDM(d)}`; }
 function refreshDay(d) { if (d === today()) renderHoje(); if (currentView === 'calendario') renderCalendar(); }
@@ -658,7 +740,7 @@ function editExtra(date, id) {
   const list = data.dayExtras[date] || [], task = list.find(z => z.id === id); if (!task) return;
   openTaskForm({
     eyebrow: `SÓ PARA ${dayLabel(date).toUpperCase()}`, title: 'Editar atividade', task,
-    onSave: v => { Object.assign(task, v); save(); refreshDay(date); },
+    onSave: v => { applyTask(task, v); save(); refreshDay(date); },
     onDelete: () => deleteExtra(date, id)
   });
 }
@@ -743,7 +825,7 @@ function renderRotinas() {
   $('tplList').setAttribute('aria-label', `Tarefas do modelo ${TYPE_NAME[tplTab]}`);
   $('tplList').innerHTML = list.map(x => `<div class="tpl-row">
       <span class="t-time">${esc(x.time || '—')}</span>
-      <button type="button" class="tpl-main" data-action="tpl-edit" data-id="${esc(x.id)}" aria-label="Editar ${esc(x.title)}"><strong>${esc(x.title)}</strong>${x.detail ? `<small>${esc(x.detail)}</small>` : ''}</button>
+      <button type="button" class="tpl-main" data-action="tpl-edit" data-id="${esc(x.id)}" aria-label="Editar ${esc(x.title)}"><strong>${esc(x.title)}</strong>${x.detail ? `<small>${esc(x.detail)}</small>` : ''}${x.time && x.remind !== undefined ? `<small class="remind-tag">${ICON_BELL} Lembrete ${C.remindLabel(x.remind).toLowerCase()}</small>` : ''}</button>
       <button type="button" class="icon-btn" data-action="tpl-del" data-id="${esc(x.id)}" aria-label="Excluir ${esc(x.title)}">${ICON_TRASH}</button>
     </div>`).join('') || `<div class="empty-state">Nenhuma tarefa no modelo ${TYPE_NAME[tplTab] === 'Dia comum' ? 'de dia comum' : 'de ' + TYPE_NAME[tplTab].toLowerCase()} ainda.</div>`;
   const have = new Set(data.templates[tplTab].map(x => x.title.toLowerCase()));
@@ -757,6 +839,10 @@ function openTaskForm({ eyebrow, title, task, onSave, onDelete }) {
       <label class="field"><span>Tarefa</span><input name="title" type="text" required maxlength="${C.LIMITS.title}" value="${esc(task ? task.title : '')}" placeholder="Ex.: Preparar a mochila"></label>
       <div class="field-row">
         <label class="field"><span>Horário <small class="muted">(opcional)</small></span><input name="time" type="time" value="${esc(task ? task.time || '' : '')}"></label>
+        <label class="field"><span>Lembrete</span><select name="remind">
+          <option value="">Sem lembrete</option>
+          ${C.REMIND_OPTIONS.map(m => `<option value="${m}" ${task && task.remind === m ? 'selected' : ''}>${C.remindLabel(m)}</option>`).join('')}
+        </select></label>
       </div>
       <label class="field"><span>Detalhe <small class="muted">(opcional)</small></span><input name="detail" type="text" maxlength="${C.LIMITS.detail}" value="${esc(task ? task.detail || '' : '')}" placeholder="O que vale lembrar?"></label>
       <p class="form-msg" data-msg role="status" aria-live="polite"></p>
@@ -767,8 +853,15 @@ function openTaskForm({ eyebrow, title, task, onSave, onDelete }) {
     on: {
       save: form => {
         const v = { title: C.cleanText(form.title.value, C.LIMITS.title), time: C.isTimeStr(form.time.value) ? form.time.value : '', detail: C.cleanText(form.detail.value, C.LIMITS.detail) };
-        if (!v.title) { form.querySelector('[data-msg]').textContent = 'Dê um nome para a tarefa.'; form.title.focus(); return; }
+        const msg = form.querySelector('[data-msg]');
+        if (!v.title) { msg.textContent = 'Dê um nome para a tarefa.'; msg.classList.add('error'); form.title.focus(); return; }
+        const remind = form.remind.value === '' ? null : Number(form.remind.value);
+        if (remind !== null && C.REMIND_OPTIONS.includes(remind)) {
+          if (!v.time) { msg.textContent = 'Escolha um horário para receber o lembrete.'; msg.classList.add('error'); form.time.focus(); return; }
+          v.remind = remind;
+        }
         closeSheet(); onSave(v);
+        if (v.remind !== undefined) offerNotifications();
       },
       delete: () => { closeSheet(); onDelete(); }
     }
@@ -780,7 +873,7 @@ function tplAdd() {
 }
 function tplEdit(id) {
   const task = data.templates[tplTab].find(x => x.id === id); if (!task) return;
-  openTaskForm({ eyebrow: TYPE_NAME[tplTab].toUpperCase(), title: 'Editar tarefa', task, onSave: v => { Object.assign(task, v); save(); renderRotinas(); }, onDelete: () => tplDelete(id) });
+  openTaskForm({ eyebrow: TYPE_NAME[tplTab].toUpperCase(), title: 'Editar tarefa', task, onSave: v => { applyTask(task, v); save(); renderRotinas(); }, onDelete: () => tplDelete(id) });
 }
 function tplDelete(id) {
   const type = tplTab, list = data.templates[type], idx = list.findIndex(x => x.id === id); if (idx < 0) return;
@@ -825,9 +918,10 @@ function renderDayCard() {
       ${C.DAY_TYPES.map(k => `<option value="${k}" ${data.overrides[d] === k ? 'selected' : ''}>${TYPE_NAME[k]}</option>`).join('')}
     </select></label>
     ${tasks.length ? `<ul class="day-tasks">${tasks.map(x => x.extra
-      ? `<li class="is-extra"><span>${esc(x.time || '—')}</span><button type="button" class="day-task-btn" data-action="day-extra-edit" data-date="${d}" data-id="${esc(x.id)}" aria-label="Editar ${esc(x.title)}">${esc(x.title)}<small>avulsa</small></button><button type="button" class="icon-btn sm" data-action="day-extra-del" data-date="${d}" data-id="${esc(x.id)}" aria-label="Excluir ${esc(x.title)}">${ICON_TRASH}</button></li>`
-      : `<li><span>${esc(x.time || '—')}</span><span class="day-task-title">${esc(x.title)}</span></li>`).join('')}</ul>` : ''}
+      ? `<li class="is-extra"><span>${esc(x.time || '—')}</span><button type="button" class="day-task-btn" data-action="day-extra-edit" data-date="${d}" data-id="${esc(x.id)}" aria-label="Editar ${esc(x.title)}">${esc(x.title)}${x.time && x.remind !== undefined ? ICON_BELL : ''}<small>avulsa</small></button><button type="button" class="icon-btn sm" data-action="day-extra-del" data-date="${d}" data-id="${esc(x.id)}" aria-label="Excluir ${esc(x.title)}">${ICON_TRASH}</button></li>`
+      : `<li><span>${esc(x.time || '—')}</span><span class="day-task-title">${esc(x.title)}${x.time && x.remind !== undefined ? ICON_BELL : ''}</span></li>`).join('')}</ul>` : ''}
     <button type="button" class="btn btn-sand" data-action="add-extra" data-date="${d}">+ Adicionar atividade${d === today() ? ' hoje' : ''}</button>
+    ${tasks.length ? `<button type="button" class="text-btn strong" data-action="day-agenda" data-date="${d}">Adicionar o dia à agenda do celular</button>` : ''}
     ${d === today() ? '<button type="button" class="text-btn strong" data-nav="hoje">Abrir o dia de hoje</button>' : ''}`;
 }
 function openDate(d) {
@@ -845,7 +939,8 @@ function renderAjustes() {
     row('Como são os dias', esc(MODE_NAME[s.mode]), 'edit-mode'),
     s.mode === 'escala' ? row('Tipo de escala', esc(C.scaleLabel(s)), 'edit-scale') : '',
     s.mode === 'escala' ? row('Primeiro plantão', s.anchor ? `${cap(C.weekdayLong(s.anchor))}, ${C.fmtDM(s.anchor)}` : 'Não definido', 'edit-anchor') : '',
-    row('Pausas e férias', esc(vacText), 'edit-vacations', 'Adicionar')
+    row('Pausas e férias', esc(vacText), 'edit-vacations', 'Adicionar'),
+    (() => { const n = notifyStatus(); return `<div class="set-row"><span>Lembretes${'<small>' + esc(n.text) + '</small>'}</span>${n.action ? `<button type="button" class="text-btn strong" data-action="notify-toggle">${n.action}</button>` : ''}</div>`; })()
   ].join('');
   renderUser();
 }
@@ -1116,7 +1211,9 @@ const ACTIONS = {
   'choice-empty': () => resolveChoice('empty'),
   'choice-retry': () => location.reload(),
   'add-extra': el => addExtra(el.dataset.date),
-  'day-extra-edit': el => editExtra(el.dataset.date, el.dataset.id),
+  'day-agenda': el => { const d = el.dataset.date; if (C.isDateStr(d)) exportToCalendar(C.tasksForDay(data, d).map(task => ({ date: d, task })), `revezo-${d}`); },
+  'notify-toggle': () => { if (notifyOn()) disableNotifications(); else enableNotifications(); },
+  'day-extra-edit':el => editExtra(el.dataset.date, el.dataset.id),
   'day-extra-del': el => deleteExtra(el.dataset.date, el.dataset.id),
   'open-date': el => openDate(el.dataset.date),
   'tpl-add': tplAdd,
@@ -1198,6 +1295,8 @@ function bindEvents() {
   window.addEventListener('offline', updateOnline);
   const tick = () => { const t = today(); if (t !== lastToday) { lastToday = t; if (!$('app').hidden) renderAll(); } };
   setInterval(tick, 60000);
+  setInterval(checkReminders, 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkReminders(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
   window.addEventListener('storage', e => { if (mode === 'local' && e.key === K.local && e.newValue) { data = C.sanitizeData(store.get(K.local)); if (!$('app').hidden) renderAll(); } });
   window.addEventListener('beforeunload', e => { if (mode === 'cloud' && writePending && navigator.onLine) { e.preventDefault(); e.returnValue = ''; } });
