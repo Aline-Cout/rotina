@@ -11,7 +11,7 @@ App Web gratuito (PWA), publicado no GitHub Pages e sincronizado pelo Firebase n
 - **Cadastro em 3 passos:** nome, e-mail e senha; como são os seus dias (parecidos, em escala ou ainda não sei); tipo de escala (24x72, 24x48, 12x36 ou personalizada) e o próximo plantão, com a prévia do ciclo.
 - **Hoje:** saudação, cartão do dia (Plantão em azul-noite, Folga em areia, Dia comum), posição no ciclo, próximos dias e o quadro **A fazer → Em foco → Feito**. Arraste os cartões (mouse ou toque longo) ou toque em um cartão para movê-lo, adiar para amanhã, editar ou excluir.
 - **Rotinas:** modelos de tarefas para Plantão, Folga e Dia comum, com sugestões e "Desfazer".
-- **Calendário:** mês com plantões, hoje, férias e ajustes manuais de qualquer dia.
+- **Calendário:** mês com plantões, hoje, férias e ajustes manuais. Toque em qualquer dia para **incluir uma atividade só naquela data** (sem mudar a rotina), editar ou excluir. Dias com atividade avulsa ganham um ponto dourado.
 - **Ajustes:** nome, modo, escala, primeiro plantão, pausas e férias, backup e restauração, privacidade, sair e excluir a conta.
 - **Funciona offline:** tudo fica salvo no aparelho e sincroniza quando a conexão volta. Pode ser instalado na tela inicial.
 
@@ -40,7 +40,7 @@ App Web gratuito (PWA), publicado no GitHub Pages e sincronizado pelo Firebase n
 ### Antes do lançamento
 
 - Preencha o e-mail de contato em `app.js` (`CONTACT_EMAIL`) e em `PRIVACIDADE.html` (`[SEU E-MAIL DE CONTATO]`).
-- A cada nova versão, troque `revezo-1.0.0` em `ROTINA.html` e `sw.js` para os aparelhos receberem a atualização.
+- A cada nova versão, troque `revezo-1.0.1` em `ROTINA.html` e `sw.js` para os aparelhos receberem a atualização.
 
 ## Arquivos
 

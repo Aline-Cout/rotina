@@ -626,16 +626,35 @@ function openMoveSheet(date, id) {
     }
   });
 }
-function addExtra() {
-  const t = today();
+// Atividade avulsa em um dia específico (hoje, pelo quadro, ou qualquer dia, pelo calendário).
+function dayLabel(d) { return d === today() ? 'hoje' : d === C.addDays(today(), 1) ? 'amanhã' : `${C.weekdayLong(d)}, ${C.fmtDM(d)}`; }
+function refreshDay(d) { if (d === today()) renderHoje(); if (currentView === 'calendario') renderCalendar(); }
+function addExtra(date) {
+  const d = C.isDateStr(date) ? date : today();
   openTaskForm({
-    eyebrow: 'SÓ PARA HOJE', title: 'Nova tarefa',
+    eyebrow: `SÓ PARA ${dayLabel(d).toUpperCase()}`, title: 'Nova atividade',
     onSave: v => {
-      const list = data.dayExtras[t] || (data.dayExtras[t] = []);
-      if (list.length >= C.LIMITS.extrasPerDay) { toast('Limite de tarefas avulsas para hoje atingido.'); return; }
-      list.push({ id: C.newId('x'), ...v }); save(); renderHoje();
+      const list = data.dayExtras[d] || (data.dayExtras[d] = []);
+      if (list.length >= C.LIMITS.extrasPerDay) { toast('Limite de atividades avulsas neste dia atingido.'); return; }
+      list.push({ id: C.newId('x'), ...v }); save(); refreshDay(d);
+      toast(`“${v.title}” incluída em ${dayLabel(d)}.`);
     }
   });
+}
+function editExtra(date, id) {
+  const list = data.dayExtras[date] || [], task = list.find(z => z.id === id); if (!task) return;
+  openTaskForm({
+    eyebrow: `SÓ PARA ${dayLabel(date).toUpperCase()}`, title: 'Editar atividade', task,
+    onSave: v => { Object.assign(task, v); save(); refreshDay(date); },
+    onDelete: () => deleteExtra(date, id)
+  });
+}
+function deleteExtra(date, id) {
+  const list = data.dayExtras[date] || [], idx = list.findIndex(z => z.id === id); if (idx < 0) return;
+  const [removed] = list.splice(idx, 1); if (!list.length) delete data.dayExtras[date];
+  if (data.checks[date]) { delete data.checks[date][id]; if (!Object.keys(data.checks[date]).length) delete data.checks[date]; }
+  save(); refreshDay(date);
+  toast(`“${removed.title}” excluída.`, 'Desfazer', () => { (data.dayExtras[date] || (data.dayExtras[date] = [])).splice(idx, 0, removed); save(); refreshDay(date); });
 }
 
 // ---------- Arrastar cartões (mouse e toque) ----------
@@ -776,7 +795,7 @@ function renderCalendar() {
     const ds = `${calY}-${String(calM + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const ty = C.dayType(data, ds), vac = C.isVacation(data.settings, ds);
     const cls = ['cal-day', ty, ds === t ? 'today' : '', ds === selectedDate ? 'selected' : '', vac ? 'ferias' : '', data.overrides[ds] ? 'override' : ''].join(' ');
-    html += `<button type="button" class="${cls}" data-action="cal-day" data-date="${ds}" aria-pressed="${ds === selectedDate}" aria-label="${C.weekdayLong(ds)}, ${d} de ${C.MONTHS[calM]}: ${TYPE_NAME[ty]}${vac ? ', férias' : ''}${ds === t ? ', hoje' : ''}">${d}</button>`;
+    html += `<button type="button" class="${cls}" data-action="cal-day" data-date="${ds}" aria-pressed="${ds === selectedDate}" aria-label="${C.weekdayLong(ds)}, ${d} de ${C.MONTHS[calM]}: ${TYPE_NAME[ty]}${vac ? ', férias' : ''}${(data.dayExtras[ds] || []).length ? ', com atividade avulsa' : ''}${ds === t ? ', hoje' : ''}">${d}${(data.dayExtras[ds] || []).length ? '<i class="cal-extra" aria-hidden="true"></i>' : ''}</button>`;
   }
   $('calGrid').innerHTML = html;
   renderDayCard();
@@ -792,7 +811,10 @@ function renderDayCard() {
       <option value="">${esc(followLabel)}</option>
       ${C.DAY_TYPES.map(k => `<option value="${k}" ${data.overrides[d] === k ? 'selected' : ''}>${TYPE_NAME[k]}</option>`).join('')}
     </select></label>
-    ${tasks.length ? `<ul>${tasks.slice(0, 8).map(x => `<li><span>${esc(x.time || '—')}</span>${esc(x.title)}</li>`).join('')}${tasks.length > 8 ? `<li><span></span>e mais ${tasks.length - 8}</li>` : ''}</ul>` : ''}
+    ${tasks.length ? `<ul class="day-tasks">${tasks.map(x => x.extra
+      ? `<li class="is-extra"><span>${esc(x.time || '—')}</span><button type="button" class="day-task-btn" data-action="day-extra-edit" data-date="${d}" data-id="${esc(x.id)}" aria-label="Editar ${esc(x.title)}">${esc(x.title)}<small>avulsa</small></button><button type="button" class="icon-btn sm" data-action="day-extra-del" data-date="${d}" data-id="${esc(x.id)}" aria-label="Excluir ${esc(x.title)}">${ICON_TRASH}</button></li>`
+      : `<li><span>${esc(x.time || '—')}</span><span class="day-task-title">${esc(x.title)}</span></li>`).join('')}</ul>` : ''}
+    <button type="button" class="btn btn-sand" data-action="add-extra" data-date="${d}">+ Adicionar atividade${d === today() ? ' hoje' : ''}</button>
     ${d === today() ? '<button type="button" class="text-btn strong" data-nav="hoje">Abrir o dia de hoje</button>' : ''}`;
 }
 function openDate(d) {
@@ -1030,7 +1052,9 @@ const ACTIONS = {
   'choice-device': () => resolveChoice('device'),
   'choice-empty': () => resolveChoice('empty'),
   'choice-retry': () => location.reload(),
-  'add-extra': addExtra,
+  'add-extra': el => addExtra(el.dataset.date),
+  'day-extra-edit': el => editExtra(el.dataset.date, el.dataset.id),
+  'day-extra-del': el => deleteExtra(el.dataset.date, el.dataset.id),
   'open-date': el => openDate(el.dataset.date),
   'tpl-add': tplAdd,
   'tpl-edit': el => tplEdit(el.dataset.id),
