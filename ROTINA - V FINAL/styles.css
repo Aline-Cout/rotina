@@ -431,3 +431,17 @@ body.dragging{cursor:grabbing;user-select:none;-webkit-user-select:none}
 .swatch.av-auto{background:linear-gradient(135deg,var(--night) 50%,var(--ivory) 50%);color:transparent}
 .swatch[aria-checked=true]{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--brass)}
 .placeholder-name{font-style:italic;opacity:.85}
+
+/* ---------- Figuras do avatar ---------- */
+.avatar{overflow:hidden}
+.avatar.has-figure svg{width:100%;height:100%;stroke:none;display:block}
+.avatar .skin{fill:currentColor}
+.avatar .hair{fill:var(--brass)}
+.avatar.av-latao .hair{fill:var(--ink)}
+.avatar.av-latao .skin{fill:var(--ivory)}
+.style-row{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.style-opt{display:grid;justify-items:center;gap:6px;padding:10px 4px 8px;border-radius:14px;border:1.5px solid var(--line);background:var(--card)}
+.style-opt small{font-size:12px;font-weight:500}
+.style-opt:hover{border-color:#CFC6B2}
+.style-opt[aria-checked=true]{border-color:var(--brass);background:var(--sand-2)}
+.avatar.mini{width:40px;height:40px;font-size:16px}

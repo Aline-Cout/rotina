@@ -15,6 +15,8 @@
   const MODES = ['escala', 'similar', 'unsure'];
   // cores do avatar, todas da paleta Revezo ('' = automático)
   const AVATAR_COLORS = ['noite', 'latao', 'areia', 'marfim', 'tinta'];
+  // estilo do avatar ('' = inicial do nome)
+  const AVATAR_ICONS = ['mulher', 'homem', 'pessoa'];
   const PRESETS = {
     '24x72': { work: 1, rest: 3 },
     '24x48': { work: 1, rest: 2 },
@@ -114,7 +116,7 @@
   ];
 
   function defaultSettings() {
-    return { name: '', mode: 'unsure', preset: '24x72', work: 1, rest: 3, anchor: '', turno: '', avatar: '', vacations: [] };
+    return { name: '', mode: 'unsure', preset: '24x72', work: 1, rest: 3, anchor: '', turno: '', avatar: '', avatarIcon: '', vacations: [] };
   }
   function emptyData() {
     return { version: DATA_VERSION, settings: defaultSettings(), templates: { plantao: [], folga: [], comum: [] }, overrides: {}, checks: {}, dayExtras: {} };
@@ -189,6 +191,7 @@
       work, rest, anchor,
       turno: cleanText(s.turno, LIMITS.turno),
       avatar: AVATAR_COLORS.includes(s.avatar) ? s.avatar : '',
+      avatarIcon: AVATAR_ICONS.includes(s.avatarIcon) ? s.avatarIcon : '',
       vacations: sanitizeVacations(s)
     };
   }
@@ -367,7 +370,7 @@
   }
 
   return {
-    DATA_VERSION, DAY_TYPES, STATUSES, MODES, AVATAR_COLORS, PRESETS, LIMITS, SUGGESTIONS, MONTHS, WEEK_SHORT,
+    DATA_VERSION, DAY_TYPES, STATUSES, MODES, AVATAR_COLORS, AVATAR_ICONS, PRESETS, LIMITS, SUGGESTIONS, MONTHS, WEEK_SHORT,
     toDateStr, parseDate, isDateStr, isTimeStr, addDays, daysBetween, fmtDM, weekdayShort, weekdayLong, joinPt,
     cleanText, escapeHTML, greeting, firstName, newId, isId,
     defaultTemplates, defaultSettings, emptyData, freshData,

@@ -190,3 +190,10 @@ test('cor do avatar: aceita só cores da paleta', () => {
   assert.equal(C.sanitizeData(d).settings.avatar, '');
   assert.equal(C.sanitizeData({ version: 2 }).settings.avatar, '');
 });
+
+test('estilo do avatar: aceita só mulher, homem ou pessoa', () => {
+  const d = C.freshData('A', 'similar');
+  for (const ok of ['mulher', 'homem', 'pessoa']) { d.settings.avatarIcon = ok; assert.equal(C.sanitizeData(d).settings.avatarIcon, ok); }
+  d.settings.avatarIcon = '<svg onload=alert(1)>';
+  assert.equal(C.sanitizeData(d).settings.avatarIcon, '');
+});

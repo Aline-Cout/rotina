@@ -510,14 +510,21 @@ function renderView(v) {
   else if (v === 'privacidade') renderPrivacy();
 }
 function userInitial(name) { return (C.firstName(name) || (user && user.email) || 'R').charAt(0).toUpperCase(); }
+// Figuras do avatar (constantes, sem dado do usuário). "hair" usa a cor de acento.
+const AVATAR_SVG = {
+  mulher: '<svg viewBox="0 0 40 40" aria-hidden="true"><path class="hair" d="M20 7.2c-6.1 0-9.6 4.5-9.6 10.6 0 4.2-.7 7.6-2.4 9.9 2.8 1.3 6.3 1.7 9.4 1.2h5.2c3.1.5 6.6.1 9.4-1.2-1.7-2.3-2.4-5.7-2.4-9.9 0-6.1-3.5-10.6-9.6-10.6z"/><circle class="skin" cx="20" cy="17.6" r="6.2"/><path class="hair" d="M13.7 16.6c1.2-4 3.6-5.7 6.3-5.7 2.9 0 5.1 1.8 6.3 5.7-.6-5.3-2.9-8-6.3-8s-5.8 2.7-6.3 8z"/><path class="skin" d="M8 40.5c1-7 6-10.8 12-10.8s11 3.8 12 10.8z"/></svg>',
+  homem: '<svg viewBox="0 0 40 40" aria-hidden="true"><circle class="skin" cx="20" cy="17.4" r="6.4"/><path class="hair" d="M13.4 16.8c-.7-5.9 2.6-9.8 6.6-9.8 4.5 0 7.4 3.5 6.6 9.7-.9-2.8-2.9-4.6-6.6-4.6s-5.7 1.9-6.6 4.7z"/><path class="skin" d="M7 40.5c1.1-7.3 6.4-11 13-11s11.9 3.7 13 11z"/></svg>',
+  pessoa: '<svg viewBox="0 0 40 40" aria-hidden="true"><circle class="skin" cx="20" cy="16.8" r="6.6"/><path class="skin" d="M7.5 40.5c1-7.2 6.2-11 12.5-11s11.5 3.8 12.5 11z"/></svg>'
+};
+function paintAvatar(el, initial, color, icon) {
+  if (AVATAR_SVG[icon]) el.innerHTML = AVATAR_SVG[icon]; else el.textContent = initial;
+  el.classList.toggle('has-figure', !!AVATAR_SVG[icon]);
+  C.AVATAR_COLORS.forEach(c => el.classList.toggle('av-' + c, c === color));
+}
 function renderUser() {
   const name = userName();
   const initial = userInitial(name);
-  const color = data.settings.avatar;
-  $$('[data-avatar]').forEach(el => {
-    el.textContent = initial;
-    C.AVATAR_COLORS.forEach(c => el.classList.toggle('av-' + c, c === color));
-  });
+  $$('[data-avatar]').forEach(el => paintAvatar(el, initial, data.settings.avatar, data.settings.avatarIcon));
   $$('[data-user-name]').forEach(el => { el.textContent = name || 'Adicionar seu nome'; el.classList.toggle('placeholder-name', !name); });
   $('userEmail').textContent = mode === 'local' ? 'Dados só neste aparelho' : (user && user.email) || '';
   $('deleteRowLabel').textContent = mode === 'local' ? 'Apagar meus dados' : 'Excluir minha conta';
@@ -846,13 +853,17 @@ const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const AVATAR_NAME = { '': 'Automática', noite: 'Noite', latao: 'Latão', areia: 'Areia', marfim: 'Marfim', tinta: 'Tinta' };
 function editName(opts = {}) {
   let color = data.settings.avatar || '';
-  const swatches = () => ['', ...C.AVATAR_COLORS].map(c => `<button type="button" class="swatch ${c ? 'av-' + c : 'av-auto'}" role="radio" aria-checked="${c === color}" aria-label="Cor ${AVATAR_NAME[c]}" data-sheet="color" data-value="${c}">${c ? '' : 'A'}</button>`).join('');
+  let icon = data.settings.avatarIcon || '';
+  const STYLE_NAME = { '': 'Inicial', mulher: 'Mulher', homem: 'Homem', pessoa: 'Pessoa' };
+  const styles = () => ['', ...C.AVATAR_ICONS].map(s => `<button type="button" class="style-opt" role="radio" aria-checked="${s === icon}" data-sheet="icon" data-value="${s}"><span class="avatar avatar-night mini" data-mini="${s}"></span><small>${STYLE_NAME[s]}</small></button>`).join('');
+  const swatches =() => ['', ...C.AVATAR_COLORS].map(c => `<button type="button" class="swatch ${c ? 'av-' + c : 'av-auto'}" role="radio" aria-checked="${c === color}" aria-label="Cor ${AVATAR_NAME[c]}" data-sheet="color" data-value="${c}">${c ? '' : 'A'}</button>`).join('');
   openSheet({
     eyebrow: 'PERFIL', title: opts.first ? 'Como podemos te chamar?' : 'Seu perfil',
     html: `<form class="form-stack" data-sheet-form="save" novalidate>
       ${opts.first ? '<p class="muted">Seu nome aparece na saudação e no seu perfil. Só você vê.</p>' : ''}
       <div class="profile-preview"><span class="avatar avatar-night big" id="avatarPreview">${esc(userInitial(userName()))}</span></div>
       <label class="field"><span>Nome</span><input name="name" type="text" maxlength="${C.LIMITS.name}" required value="${esc(userName())}" autocomplete="given-name" placeholder="Seu nome"></label>
+      <div class="field"><span id="styleLabel">Avatar</span><div class="style-row" role="radiogroup" aria-labelledby="styleLabel" id="styleRow">${styles()}</div></div>
       <div class="field"><span id="swatchLabel">Cor do avatar</span><div class="swatches" role="radiogroup" aria-labelledby="swatchLabel" id="swatches">${swatches()}</div></div>
       <p class="form-msg" data-msg role="status" aria-live="polite"></p>
       <div class="sheet-actions two"><button type="button" class="btn btn-sand" data-sheet="close">${opts.first ? 'Agora não' : 'Cancelar'}</button><button type="submit" class="btn btn-night">Salvar</button></div></form>`,
@@ -863,11 +874,17 @@ function editName(opts = {}) {
         $$('#swatches .swatch').forEach(b => b.setAttribute('aria-checked', String(b === el)));
         paintPreview();
       },
+      icon: el => {
+        icon = el.dataset.value;
+        $$('#styleRow .style-opt').forEach(b => b.setAttribute('aria-checked', String(b === el)));
+        paintPreview();
+      },
       save: f => {
         const n = C.cleanText(f.name.value, C.LIMITS.name);
         if (!n) { f.querySelector('[data-msg]').textContent = 'Digite como podemos te chamar.'; f.querySelector('[data-msg]').classList.add('error'); f.name.focus(); return; }
         const changedName = n !== data.settings.name;
         data.settings.name = n; data.settings.avatar = C.AVATAR_COLORS.includes(color) ? color : '';
+        data.settings.avatarIcon = C.AVATAR_ICONS.includes(icon) ? icon : '';
         save(); closeSheet(); renderAll(); toast('Perfil atualizado.');
         if (user && changedName) user.updateProfile({ displayName: n }).catch(() => {});
       }
@@ -875,8 +892,9 @@ function editName(opts = {}) {
   });
   const preview = $('avatarPreview'), input = $('sheetBody').querySelector('input[name=name]');
   function paintPreview() {
-    preview.textContent = userInitial(input.value);
-    C.AVATAR_COLORS.forEach(c => preview.classList.toggle('av-' + c, c === color));
+    const initial = userInitial(input.value);
+    paintAvatar(preview, initial, color, icon);
+    $$('#styleRow [data-mini]').forEach(m => paintAvatar(m, initial, color, m.dataset.mini));
   }
   input.addEventListener('input', paintPreview);
   paintPreview();
