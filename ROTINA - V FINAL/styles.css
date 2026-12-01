@@ -411,3 +411,23 @@ body.dragging{cursor:grabbing;user-select:none;-webkit-user-select:none}
 .icon-btn.sm{width:32px;height:32px}
 .icon-btn.sm svg{width:16px;height:16px}
 .legend .lg-x{width:6px;height:6px;border-radius:50%;background:var(--brass)}
+
+/* ---------- Perfil personalizável ---------- */
+.avatar.av-noite{background:var(--night);color:var(--ivory)}
+.avatar.av-latao{background:var(--brass);color:var(--ink)}
+.avatar.av-areia{background:var(--sand);color:var(--ink)}
+.avatar.av-marfim{background:var(--ivory);color:var(--night)}
+.avatar.av-tinta{background:var(--ink);color:var(--ivory)}
+.sidebar .avatar{box-shadow:0 0 0 2px rgba(246,243,236,.35)}
+.avatar.big{width:72px;height:72px;font-size:30px;font-family:var(--serif);font-weight:400}
+.profile-preview{display:flex;justify-content:center;margin:4px 0 2px}
+.swatches{display:flex;gap:10px;flex-wrap:wrap}
+.swatch{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;font-size:12px;font-weight:600}
+.swatch.av-noite{background:var(--night)}
+.swatch.av-latao{background:var(--brass)}
+.swatch.av-areia{background:var(--sand)}
+.swatch.av-marfim{background:var(--ivory)}
+.swatch.av-tinta{background:var(--ink)}
+.swatch.av-auto{background:linear-gradient(135deg,var(--night) 50%,var(--ivory) 50%);color:transparent}
+.swatch[aria-checked=true]{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--brass)}
+.placeholder-name{font-style:italic;opacity:.85}

@@ -181,3 +181,12 @@ test('saudação e nomes', () => {
   assert.equal(C.firstName('  Aline Silva '), 'Aline');
   assert.equal(C.joinPt(['18/11', '22/11', '26/11']), '18/11, 22/11 e 26/11');
 });
+
+test('cor do avatar: aceita só cores da paleta', () => {
+  const d = C.freshData('A', 'similar');
+  d.settings.avatar = 'latao';
+  assert.equal(C.sanitizeData(d).settings.avatar, 'latao');
+  d.settings.avatar = 'red;background:url(x)';
+  assert.equal(C.sanitizeData(d).settings.avatar, '');
+  assert.equal(C.sanitizeData({ version: 2 }).settings.avatar, '');
+});

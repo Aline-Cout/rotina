@@ -104,7 +104,7 @@ function startLocal() {
   mode = 'local';
   document.body.classList.add('is-local');
   const saved = store.get(K.local) || readLegacy();
-  if (saved) { data = C.pruneHistory(C.sanitizeData(saved), today()); persist(); showScreen('app'); maybeDeleteIntent(); }
+  if (saved) { data = C.pruneHistory(C.sanitizeData(saved), today()); persist(); showScreen('app'); maybeDeleteIntent(); ensureName(); }
   else showScreen('welcome');
   registerSW();
 }
@@ -335,6 +335,7 @@ function finishLoad(syncedHash, push) {
   if (push || (syncedHash && changed)) scheduleWrite(0);
   showScreen('app');
   maybeDeleteIntent();
+  ensureName();
 }
 function askChoice(local, cloud, legacy) {
   pendingChoice = { local, cloud, legacy };
@@ -508,11 +509,16 @@ function renderView(v) {
   else if (v === 'excluir') resetDeleteForm();
   else if (v === 'privacidade') renderPrivacy();
 }
+function userInitial(name) { return (C.firstName(name) || (user && user.email) || 'R').charAt(0).toUpperCase(); }
 function renderUser() {
   const name = userName();
-  const initial = (C.firstName(name) || (user && user.email) || 'R').charAt(0).toUpperCase();
-  $$('[data-avatar]').forEach(el => { el.textContent = initial; });
-  $$('[data-user-name]').forEach(el => { el.textContent = name || 'Você'; });
+  const initial = userInitial(name);
+  const color = data.settings.avatar;
+  $$('[data-avatar]').forEach(el => {
+    el.textContent = initial;
+    C.AVATAR_COLORS.forEach(c => el.classList.toggle('av-' + c, c === color));
+  });
+  $$('[data-user-name]').forEach(el => { el.textContent = name || 'Adicionar seu nome'; el.classList.toggle('placeholder-name', !name); });
   $('userEmail').textContent = mode === 'local' ? 'Dados só neste aparelho' : (user && user.email) || '';
   $('deleteRowLabel').textContent = mode === 'local' ? 'Apagar meus dados' : 'Excluir minha conta';
   setSync(mode === 'local' ? 'local' : syncState);
@@ -837,14 +843,53 @@ function renderAjustes() {
   renderUser();
 }
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
-function editName() {
+const AVATAR_NAME = { '': 'Automática', noite: 'Noite', latao: 'Latão', areia: 'Areia', marfim: 'Marfim', tinta: 'Tinta' };
+function editName(opts = {}) {
+  let color = data.settings.avatar || '';
+  const swatches = () => ['', ...C.AVATAR_COLORS].map(c => `<button type="button" class="swatch ${c ? 'av-' + c : 'av-auto'}" role="radio" aria-checked="${c === color}" aria-label="Cor ${AVATAR_NAME[c]}" data-sheet="color" data-value="${c}">${c ? '' : 'A'}</button>`).join('');
   openSheet({
-    eyebrow: 'PERFIL', title: 'Como podemos te chamar?',
-    html: `<form class="form-stack" data-sheet-form="save" novalidate><label class="field"><span>Nome</span><input name="name" type="text" maxlength="${C.LIMITS.name}" required value="${esc(userName())}" autocomplete="given-name"></label>
-      <div class="sheet-actions two"><button type="button" class="btn btn-sand" data-sheet="close">Cancelar</button><button type="submit" class="btn btn-night">Salvar</button></div></form>`,
+    eyebrow: 'PERFIL', title: opts.first ? 'Como podemos te chamar?' : 'Seu perfil',
+    html: `<form class="form-stack" data-sheet-form="save" novalidate>
+      ${opts.first ? '<p class="muted">Seu nome aparece na saudação e no seu perfil. Só você vê.</p>' : ''}
+      <div class="profile-preview"><span class="avatar avatar-night big" id="avatarPreview">${esc(userInitial(userName()))}</span></div>
+      <label class="field"><span>Nome</span><input name="name" type="text" maxlength="${C.LIMITS.name}" required value="${esc(userName())}" autocomplete="given-name" placeholder="Seu nome"></label>
+      <div class="field"><span id="swatchLabel">Cor do avatar</span><div class="swatches" role="radiogroup" aria-labelledby="swatchLabel" id="swatches">${swatches()}</div></div>
+      <p class="form-msg" data-msg role="status" aria-live="polite"></p>
+      <div class="sheet-actions two"><button type="button" class="btn btn-sand" data-sheet="close">${opts.first ? 'Agora não' : 'Cancelar'}</button><button type="submit" class="btn btn-night">Salvar</button></div></form>`,
     focus: 'input[name=name]',
-    on: { save: f => { const n = C.cleanText(f.name.value, C.LIMITS.name); if (!n) return; data.settings.name = n; save(); closeSheet(); renderAll(); if (user) user.updateProfile({ displayName: n }).catch(() => {}); } }
+    on: {
+      color: el => {
+        color = el.dataset.value;
+        $$('#swatches .swatch').forEach(b => b.setAttribute('aria-checked', String(b === el)));
+        paintPreview();
+      },
+      save: f => {
+        const n = C.cleanText(f.name.value, C.LIMITS.name);
+        if (!n) { f.querySelector('[data-msg]').textContent = 'Digite como podemos te chamar.'; f.querySelector('[data-msg]').classList.add('error'); f.name.focus(); return; }
+        const changedName = n !== data.settings.name;
+        data.settings.name = n; data.settings.avatar = C.AVATAR_COLORS.includes(color) ? color : '';
+        save(); closeSheet(); renderAll(); toast('Perfil atualizado.');
+        if (user && changedName) user.updateProfile({ displayName: n }).catch(() => {});
+      }
+    }
   });
+  const preview = $('avatarPreview'), input = $('sheetBody').querySelector('input[name=name]');
+  function paintPreview() {
+    preview.textContent = userInitial(input.value);
+    C.AVATAR_COLORS.forEach(c => preview.classList.toggle('av-' + c, c === color));
+  }
+  input.addEventListener('input', paintPreview);
+  paintPreview();
+}
+// Conta sem nome (versão antiga ou cadastro interrompido): usa o nome do perfil ou pergunta uma vez.
+let askedName = false;
+function ensureName() {
+  if (data.settings.name) return;
+  const fromProfile = C.cleanText((user && user.displayName) || '', C.LIMITS.name);
+  if (fromProfile) { data.settings.name = fromProfile; save(); renderUser(); return; }
+  if (askedName || deleteIntent) return;
+  askedName = true;
+  setTimeout(() => { if (!$('app').hidden && !data.settings.name && !$('sheet').open) editName({ first: true }); }, 400);
 }
 function editMode() {
   const s = data.settings;
@@ -1063,7 +1108,7 @@ const ACTIONS = {
   'cal-prev': () => { calM--; if (calM < 0) { calM = 11; calY--; } renderCalendar(); },
   'cal-next': () => { calM++; if (calM > 11) { calM = 0; calY++; } renderCalendar(); },
   'cal-day': el => { selectedDate = el.dataset.date; renderCalendar(); const b = $('calGrid').querySelector(`[data-date="${selectedDate}"]`); if (b) b.focus(); },
-  'edit-name': editName,
+  'edit-name': () => editName(),
   'edit-mode': editMode,
   'edit-scale': editScale,
   'edit-anchor': editAnchor,

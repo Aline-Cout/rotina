@@ -40,7 +40,7 @@ App Web gratuito (PWA), publicado no GitHub Pages e sincronizado pelo Firebase n
 ### Antes do lançamento
 
 - Preencha o e-mail de contato em `app.js` (`CONTACT_EMAIL`) e em `PRIVACIDADE.html` (`[SEU E-MAIL DE CONTATO]`).
-- A cada nova versão, troque `revezo-1.0.1` em `ROTINA.html` e `sw.js` para os aparelhos receberem a atualização.
+- A cada nova versão, troque `revezo-1.0.2` em `ROTINA.html` e `sw.js` para os aparelhos receberem a atualização.
 
 ## Arquivos
 
