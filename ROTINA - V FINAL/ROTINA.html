@@ -2,123 +2,277 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#123b31">
-<title>Minha Rotina</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://*.googleapis.com; frame-src https://minha-rotinha-organizacao.firebaseapp.com; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#1E3352">
+<meta name="description" content="Revezo: sua rotina, no seu ritmo. Plantões, folgas e tudo o que cabe entre eles.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Revezo">
+<title>Revezo · Sua rotina, no seu ritmo</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=data-safety-status-control-20261116">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap">
+<link rel="stylesheet" href="styles.css?v=revezo-1.0.0">
 </head>
 <body>
-<section class="auth-screen" id="authScreen" aria-labelledby="authTitle">
- <div class="auth-card"><a class="brand auth-brand" href="#inicio"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="8.5"></circle><path d="m8.5 12.2 2.4 2.4 4.8-5"></path><path d="M20.5 11a8.5 8.5 0 0 1-2.1 6.1"></path></svg></span><span>rotina<span class="brand-dot">.</span></span></a><p class="eyebrow">SEU ESPAÇO, EM QUALQUER DISPOSITIVO</p><h1 id="authTitle">Entrar na minha rotina</h1><p class="page-subtitle">Entre com seu e-mail e senha para sincronizar seu quadro.</p>
-  <div class="auth-mode-tabs" role="group" aria-label="Escolha como acessar"><button class="auth-mode-tab active" id="loginModeButton" type="button" aria-pressed="true" onclick="setAuthMode('login')">Entrar</button><button class="auth-mode-tab" id="signupModeButton" type="button" aria-pressed="false" onclick="setAuthMode('signup')">Criar conta</button></div>
-  <form id="authForm" onsubmit="submitAuth(event)"><label class="lbl" for="authEmail">E-mail</label><input id="authEmail" type="email" autocomplete="email" required placeholder="voce@exemplo.com"><div class="auth-label-row"><label class="lbl" for="authPassword">Senha</label><button class="auth-link reset-link" type="button" onclick="resetPassword()">Esqueci minha senha</button></div><input id="authPassword" type="password" autocomplete="current-password" required minlength="6" placeholder="Senha da Minha Rotina"><button class="auth-submit" id="authSubmit" type="submit"><span>Entrar</span><span class="auth-submit-icon" aria-hidden="true">→</span></button></form>
-  <p id="authMessage" class="auth-message" role="status" aria-live="polite"></p><p class="auth-note">Use a senha criada para este app. Ela pode ser diferente da senha do seu Gmail.</p>
- </div>
-</section>
-<section class="auth-screen" id="emailVerificationScreen" aria-labelledby="emailVerificationTitle" hidden>
- <div class="auth-card"><a class="brand auth-brand" href="#inicio"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="8.5"></circle><path d="m8.5 12.2 2.4 2.4 4.8-5"></path><path d="M20.5 11a8.5 8.5 0 0 1-2.1 6.1"></path></svg></span><span>rotina<span class="brand-dot">.</span></span></a><p class="eyebrow">PROTEÇÃO DA CONTA</p><h1 id="emailVerificationTitle">Confirme seu e-mail</h1><p class="page-subtitle" id="emailVerificationText">Enviamos um link para confirmar seu endereço antes de carregar seus dados.</p><button class="auth-submit" type="button" onclick="resendVerificationEmail()">Reenviar link de confirmação</button><button class="secondary-button verification-confirm" type="button" onclick="refreshVerificationStatus()">Já confirmei meu e-mail</button><button class="auth-link" type="button" onclick="signOutUser()">Sair e voltar ao login</button><p id="verificationMessage" class="auth-message" role="status" aria-live="polite"></p><p class="auth-note">Confira também as pastas de spam e promoções. Use sempre o mesmo e-mail e senha nos seus dispositivos.</p></div>
-</section>
-<section class="auth-screen" id="dataChoiceScreen" aria-labelledby="dataChoiceTitle" hidden>
- <div class="auth-card"><a class="brand auth-brand" href="#inicio"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="8.5"></circle><path d="m8.5 12.2 2.4 2.4 4.8-5"></path><path d="M20.5 11a8.5 8.5 0 0 1-2.1 6.1"></path></svg></span><span>rotina<span class="brand-dot">.</span></span></a><p class="eyebrow">PROTEÇÃO DOS SEUS DADOS</p><h1 id="dataChoiceTitle">Escolha seus dados</h1><p class="page-subtitle" id="dataChoiceText"></p>
-  <div class="choice-options"><button class="auth-submit" id="useCloudData" type="button" onclick="resolveDataChoice('cloud')">Manter a cópia da nuvem</button><button class="secondary-button" id="useDeviceData" type="button" onclick="resolveDataChoice('device')">Usar e sincronizar esta cópia</button><button class="auth-link" id="startEmptyData" type="button" onclick="resolveDataChoice('empty')">Começar sem importar dados antigos</button></div>
-  <p class="auth-note">Nada será importado para outra conta sem sua escolha. Se a cópia do aparelho não for sua, escolha não importá-la.</p>
- </div>
-</section>
-<div class="app-shell" id="appShell" hidden>
- <aside class="sidebar">
-  <a class="brand" href="#inicio" aria-label="Minha Rotina, início"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="8.5"></circle><path d="m8.5 12.2 2.4 2.4 4.8-5"></path><path d="M20.5 11a8.5 8.5 0 0 1-2.1 6.1"></path></svg></span><span>rotina<span class="brand-dot">.</span></span></a>
-  <div class="workspace-label">MEU ESPAÇO</div>
-  <nav class="side-nav" aria-label="Navegação principal">
-   <button class="nav-link active" aria-label="Visão geral" title="Visão geral" aria-current="page" onclick="show('dia',this)"><span class="nav-icon">▦</span>Visão geral</button>
-   <button class="nav-link" aria-label="Quadro de rotinas" title="Quadro de rotinas" onclick="show('rotinas',this)"><span class="nav-icon">▤</span>Quadro de rotinas</button>
-   <button class="nav-link" aria-label="Calendário" title="Calendário" onclick="show('cal',this)"><span class="nav-icon">▦</span>Calendário</button>
-   <button class="nav-link" aria-label="Ajustes" title="Ajustes" onclick="show('ajustes',this)"><span class="nav-icon">⚙</span>Ajustes</button>
-  </nav>
-  <div class="sidebar-bottom">
-   <div class="profile-card"><div class="avatar">R</div><div><strong>Minha conta</strong><small>Meu painel pessoal</small></div></div>
+<noscript><p class="noscript">O Revezo precisa de JavaScript ativado para funcionar.</p></noscript>
+
+<!-- ============ BOAS-VINDAS ============ -->
+<section class="screen screen-welcome" id="welcome" hidden aria-labelledby="welcomeTitle">
+ <div class="welcome-inner">
+  <div class="brand brand-light"><svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><path class="logo-fill" d="M19 4.5a15.5 15.5 0 0 0 0 31z"/><path class="logo-line" d="M22.5 5.6a14.6 14.6 0 0 1 0 28.8z"/></svg><span>Revezo</span></div>
+  <div class="welcome-copy">
+   <h1 id="welcomeTitle" class="display">Sua rotina,<br><em>no seu ritmo.</em></h1>
+   <p>Para dias que nunca se repetem do mesmo jeito: plantões, folgas e tudo o que cabe entre eles.</p>
   </div>
+  <div class="welcome-actions">
+   <button class="btn btn-ivory" type="button" data-action="go-signup">Criar minha conta</button>
+   <button class="btn btn-outline-light" type="button" data-action="go-login" id="welcomeLogin">Já tenho conta</button>
+   <a class="link-light" href="PRIVACIDADE.html">Aviso de privacidade</a>
+  </div>
+ </div>
+</section>
+
+<!-- ============ LOGIN ============ -->
+<section class="screen screen-paper" id="login" hidden aria-labelledby="loginTitle">
+ <div class="flow">
+  <button class="round-btn" type="button" data-action="go-welcome" aria-label="Voltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+  <p class="eyebrow">BOM TE VER DE NOVO</p>
+  <h1 class="title" id="loginTitle">Que bom te ver.</h1>
+  <p class="lead" id="loginLead">Entre com o e-mail e a senha da sua conta Revezo.</p>
+  <form id="loginForm" class="form-stack" novalidate>
+   <label class="field"><span>E-mail</span><input id="loginEmail" type="email" autocomplete="email" inputmode="email" required maxlength="254" placeholder="voce@exemplo.com"></label>
+   <label class="field"><span>Senha</span><input id="loginPassword" type="password" autocomplete="current-password" required maxlength="128" placeholder="Sua senha"></label>
+   <button class="text-btn" type="button" data-action="reset-password">Esqueci minha senha</button>
+   <p class="form-msg" id="loginMsg" role="status" aria-live="polite"></p>
+   <div class="flow-actions"><button class="btn btn-night" type="submit" id="loginSubmit">Entrar</button><button class="text-btn center" type="button" data-action="go-signup">Ainda não tenho conta</button></div>
+  </form>
+ </div>
+</section>
+
+<!-- ============ CADASTRO · PASSO 1 ============ -->
+<section class="screen screen-paper" id="signup" hidden aria-labelledby="signupTitle">
+ <div class="flow">
+  <div class="steps" aria-hidden="true"><i class="on"></i><i></i><i></i></div>
+  <p class="eyebrow">PASSO 1 DE 3</p>
+  <h1 class="title" id="signupTitle">Prazer em<br>te conhecer.</h1>
+  <p class="lead">Só o necessário para guardar a sua rotina com segurança.</p>
+  <form id="signupForm" class="form-stack" novalidate>
+   <label class="field"><span>Como podemos te chamar?</span><input id="signupName" type="text" autocomplete="given-name" required maxlength="60" placeholder="Seu nome"></label>
+   <label class="field cloud-only"><span>E-mail</span><input id="signupEmail" type="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="voce@exemplo.com"></label>
+   <label class="field cloud-only"><span>Senha</span><input id="signupPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Mínimo de 8 caracteres" aria-describedby="pwHint"></label>
+   <p class="hint cloud-only" id="pwHint">Use uma senha só para o Revezo, com letras e números.</p>
+   <p class="form-msg" id="signupMsg" role="status" aria-live="polite"></p>
+   <div class="flow-actions"><button class="btn btn-night" type="submit" id="signupSubmit">Continuar</button><p class="fine">Você pode excluir sua conta e seus dados quando quiser.</p><button class="text-btn center" type="button" data-action="go-welcome">Voltar</button></div>
+  </form>
+ </div>
+</section>
+
+<!-- ============ CADASTRO · PASSO 2 ============ -->
+<section class="screen screen-paper" id="onbMode" hidden aria-labelledby="onbModeTitle">
+ <div class="flow">
+  <div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></div>
+  <p class="eyebrow">PASSO 2 DE 3</p>
+  <h1 class="title" id="onbModeTitle">Como são<br>os seus dias<span data-name-suffix></span>?</h1>
+  <p class="lead">Escolha o mais próximo. Dá para mudar depois em Ajustes.</p>
+  <div class="choice-list" role="radiogroup" aria-labelledby="onbModeTitle" id="modeChoices">
+   <button type="button" class="choice" role="radio" aria-checked="false" data-mode="similar"><strong>Parecidos entre si</strong><small>Uma rotina que se repete todo dia</small><i class="check" aria-hidden="true"></i></button>
+   <button type="button" class="choice" role="radio" aria-checked="true" data-mode="escala"><strong>Trabalho em escala</strong><small>Plantão, turnos ou folgas alternadas</small><i class="check" aria-hidden="true"></i></button>
+   <button type="button" class="choice" role="radio" aria-checked="false" data-mode="unsure"><strong>Ainda não sei</strong><small>Começar vazio e ajustar depois</small><i class="check" aria-hidden="true"></i></button>
+  </div>
+  <div class="flow-actions"><button class="btn btn-night" type="button" data-action="onb-mode-next">Continuar</button><button class="text-btn center" type="button" data-action="onb-back-1">Voltar</button></div>
+ </div>
+</section>
+
+<!-- ============ CADASTRO · PASSO 3 ============ -->
+<section class="screen screen-paper" id="onbScale" hidden aria-labelledby="onbScaleTitle">
+ <div class="flow">
+  <div class="steps" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i></div>
+  <p class="eyebrow">PASSO 3 DE 3</p>
+  <h1 class="title" id="onbScaleTitle">Sua escala.</h1>
+  <div id="onbScaleBody"></div>
+  <div class="flow-actions"><button class="btn btn-night" type="button" data-action="onb-finish" id="onbFinish">Ver meu dia</button><button class="text-btn center" type="button" data-action="onb-back-2">Voltar</button></div>
+ </div>
+</section>
+
+<!-- ============ VERIFICAR E-MAIL ============ -->
+<section class="screen screen-paper" id="verify" hidden aria-labelledby="verifyTitle">
+ <div class="flow">
+  <p class="eyebrow">PROTEÇÃO DA CONTA</p>
+  <h1 class="title" id="verifyTitle">Confirme seu<br>e-mail.</h1>
+  <p class="lead" id="verifyText">Enviamos um link de confirmação. Assim que confirmar, seu dia aparece aqui.</p>
+  <p class="hint">Confira também as pastas de spam e promoções.</p>
+  <p class="form-msg" id="verifyMsg" role="status" aria-live="polite"></p>
+  <div class="flow-actions"><button class="btn btn-night" type="button" data-action="verify-check">Já confirmei</button><button class="btn btn-sand" type="button" data-action="verify-resend">Reenviar link</button><button class="text-btn center" type="button" data-action="sign-out">Sair</button></div>
+ </div>
+</section>
+
+<!-- ============ ESCOLHA DE DADOS ============ -->
+<section class="screen screen-paper" id="dataChoice" hidden aria-labelledby="dataChoiceTitle">
+ <div class="flow">
+  <p class="eyebrow">PROTEÇÃO DOS SEUS DADOS</p>
+  <h1 class="title" id="dataChoiceTitle">Qual cópia manter?</h1>
+  <p class="lead" id="dataChoiceText"></p>
+  <div class="flow-actions">
+   <button class="btn btn-night" type="button" data-action="choice-cloud" id="choiceCloud">Manter a cópia da nuvem</button>
+   <button class="btn btn-sand" type="button" data-action="choice-device" id="choiceDevice">Usar a cópia deste aparelho</button>
+   <button class="text-btn center" type="button" data-action="choice-empty" id="choiceEmpty">Começar do zero</button>
+   <button class="btn btn-night" type="button" data-action="choice-retry" id="choiceRetry" hidden>Tentar novamente</button>
+   <button class="text-btn center" type="button" data-action="sign-out">Sair</button>
+  </div>
+  <p class="fine">Nada é enviado para a sua conta sem a sua escolha. Se a cópia deste aparelho não for sua, não a use.</p>
+ </div>
+</section>
+
+<!-- ============ APP ============ -->
+<div class="app" id="app" hidden>
+ <aside class="sidebar" aria-label="Menu">
+  <div class="brand brand-light"><svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><path class="logo-fill" d="M19 4.5a15.5 15.5 0 0 0 0 31z"/><path class="logo-line" d="M22.5 5.6a14.6 14.6 0 0 1 0 28.8z"/></svg><span>Revezo</span></div>
+  <nav class="side-nav" aria-label="Navegação principal">
+   <button type="button" data-nav="hoje">Hoje</button>
+   <button type="button" data-nav="rotinas">Rotinas</button>
+   <button type="button" data-nav="calendario">Calendário</button>
+   <button type="button" data-nav="ajustes">Ajustes</button>
+  </nav>
+  <button type="button" class="side-profile" data-nav="ajustes"><span class="avatar avatar-ivory" data-avatar>A</span><span><strong data-user-name>Você</strong><small data-sync-status>Salvo neste aparelho</small></span></button>
  </aside>
 
- <div class="workspace">
-  <header class="topbar">
-   <div class="breadcrumbs"><span>Meu espaço</span><span class="crumb-separator">/</span><strong id="viewTitle">Visão geral</strong></div>
-   <div class="topbar-right"><span class="saveStatus" id="saveStatus" role="status" aria-live="polite">Salvo neste dispositivo</span><span class="account-email" id="accountEmail"></span><button class="auth-link signout" onclick="signOutUser()">Sair</button><span class="top-avatar" aria-label="Perfil da conta">R</span></div>
-  </header>
+ <main class="main" id="main">
+  <div class="offline-banner" id="offlineBanner" hidden role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8.8a15 15 0 0 1 4.2-2.6M9.5 5.2A15 15 0 0 1 22 8.8M5 12.5a10 10 0 0 1 3.4-2.1M15 10.3a10 10 0 0 1 4 2.2M8.5 16a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/></svg><span><strong>Sem conexão.</strong> Tudo fica salvo neste aparelho.</span></div>
 
-  <main class="content">
-   <section id="dia" class="view active">
-    <div class="page-heading">
-     <div><p class="eyebrow" id="todayLongDate"></p><h1>Seu dia, em foco<span class="heading-period">.</span></h1><p class="page-subtitle">Um passo de cada vez. Acompanhe o que importa hoje.</p></div>
-     <button class="primary-button" onclick="focusNewTask()"><span>＋</span> Nova tarefa</button>
+  <!-- HOJE -->
+  <section class="view" id="view-hoje" data-view="hoje" aria-labelledby="greeting">
+   <header class="view-head">
+    <div><p class="eyebrow" id="todayEyebrow"></p><h1 class="title" id="greeting">Olá.</h1></div>
+    <button type="button" class="avatar avatar-night mobile-only" data-nav="ajustes" aria-label="Abrir ajustes" data-avatar>A</button>
+    <div class="desk-progress desktop-only"><small id="progressTextDesk"></small><div class="meter"><i id="progressBarDesk"></i></div></div>
+   </header>
+   <div class="today-grid">
+    <div class="today-side">
+     <article class="hero" id="heroCard"></article>
+     <article class="next-days" id="nextDays" aria-labelledby="nextDaysTitle"></article>
     </div>
-    <div id="onboarding"></div>
-
-    <div class="overview-grid">
-     <article class="overview-card progress-card"><div class="overview-top"><span>Progresso de hoje</span><span class="overview-icon green-icon">↗</span></div><div class="progress-number" id="pct">0%</div><div class="progress-track"><div class="bar" id="bar"></div></div><small>tarefas concluídas</small></article>
-     <article class="overview-card"><div class="overview-top"><span>A fazer</span><span class="overview-icon amber-icon">○</span></div><div class="overview-number" id="todoCount">0</div><small>tarefas pendentes</small></article>
-     <article class="overview-card"><div class="overview-top"><span>Em andamento</span><span class="overview-icon blue-icon">◷</span></div><div class="overview-number" id="doingCount">0</div><small>em foco agora</small></article>
-     <article class="overview-card"><div class="overview-top"><span>Concluídas</span><span class="overview-icon green-icon">✓</span></div><div class="overview-number" id="doneCount">0</div><small>de <span id="totalCount">0</span> tarefas</small></article>
+    <div class="today-board">
+     <div class="board-head"><h2 class="eyebrow" id="boardTitle">SEU DIA</h2><span class="board-count" id="progressText"></span><button type="button" class="chip-btn" data-action="add-extra" aria-label="Adicionar tarefa para hoje">+ Tarefa</button></div>
+     <div class="board" id="board" aria-describedby="boardHelp"></div>
+     <p class="sr-only" id="boardHelp">Toque ou pressione Enter em um cartão para movê-lo entre A fazer, Em foco e Feito. Também é possível arrastar.</p>
     </div>
+   </div>
+  </section>
 
-    <div class="board-heading"><div><div class="board-title-line"><h2>Quadro de hoje</h2><span class="typeBadge" id="hojeTipo"></span></div><p id="hojeData" class="board-subtitle"></p><p class="board-instruction">Arraste os cartões ou escolha a etapa no menu do cartão.</p></div><div class="board-heading-actions"><button class="text-button" id="defineTodayButton" type="button" onclick="openDateInCalendar(todayStr())" hidden>Definir este dia</button><span class="board-date-chip" id="feriasBadge"></span><button class="icon-button" title="Atualizar quadro" onclick="renderHoje()">↻</button></div></div>
-    <div class="board-wrap"><div id="routine" class="kanban-board"></div></div>
-    <div class="next-days-card"><div class="section-heading"><div><h2>Próximos dias</h2><p>Defina cada dia ou abra o calendário para ver detalhes</p></div><button class="text-button" onclick="show('cal',document.querySelectorAll('.nav-link')[2])">Ver calendário <span>→</span></button></div><div class="strip" id="strip"></div></div>
-   </section>
+  <!-- ROTINAS -->
+  <section class="view" id="view-rotinas" data-view="rotinas" hidden aria-labelledby="rotinasTitle">
+   <header class="view-head"><div><p class="eyebrow">MODELOS DE TAREFAS</p><h1 class="title" id="rotinasTitle">Rotinas.</h1></div><button type="button" class="avatar avatar-night mobile-only" data-nav="ajustes" aria-label="Abrir ajustes" data-avatar>A</button></header>
+   <div class="segmented" role="tablist" aria-label="Tipo de dia" id="tplTabs">
+    <button type="button" role="tab" data-tpl="plantao">Plantão</button>
+    <button type="button" role="tab" data-tpl="folga">Folga</button>
+    <button type="button" role="tab" data-tpl="comum">Dia comum</button>
+   </div>
+   <div class="tpl-list" id="tplList" role="tabpanel"></div>
+   <button type="button" class="btn btn-sand wide" data-action="tpl-add">+ Adicionar tarefa</button>
+   <p class="eyebrow sugg-title">SUGESTÕES</p>
+   <div class="chips" id="suggestions"></div>
+  </section>
 
-   <section id="rotinas" class="view">
-    <div class="page-heading"><div><p class="eyebrow">MODELOS DE TAREFAS</p><h1>Quadro de rotinas<span class="heading-period">.</span></h1><p class="page-subtitle">Organize o que aparece nos seus dias de plantão e de folga.</p></div></div>
-    <div class="two">
-     <article class="card routine-editor-card"><div class="editor-title"><span class="editor-icon plantao-icon">✚</span><div><h2>Dia de plantão</h2><p>Atividades para seus dias de trabalho</p></div></div><div id="editPlantao"></div><details class="activity-library"><summary>Explorar sugestões de atividades</summary><div id="suggestPlantao" class="suggestion-groups"></div><p class="hint">As sugestões entram no modelo de plantão. As datas seguem a escala que você configurar.</p></details><div class="form"><div class="field"><label class="lbl">Hora</label><input type="time" id="np_time"></div><div class="field grow"><label class="lbl">Tarefa</label><input type="text" id="np_title" placeholder="Ex.: Preparar para sair"></div><div class="field grow"><label class="lbl">Detalhe</label><input type="text" id="np_detail" placeholder="Opcional"></div><button onclick="addTask('plantao')">Adicionar</button></div></article>
-     <article class="card routine-editor-card"><div class="editor-title"><span class="editor-icon folga-icon">⌂</span><div><h2>Dia de folga</h2><p>Atividades para seus dias livres</p></div></div><div id="editFolga"></div><details class="activity-library"><summary>Explorar sugestões de atividades</summary><div id="suggestFolga" class="suggestion-groups"></div><p class="hint">As sugestões entram no modelo de folga. As datas seguem a escala que você configurar.</p></details><div class="form"><div class="field"><label class="lbl">Hora</label><input type="time" id="nf_time"></div><div class="field grow"><label class="lbl">Tarefa</label><input type="text" id="nf_title" placeholder="Ex.: Estudar para concurso"></div><div class="field grow"><label class="lbl">Detalhe</label><input type="text" id="nf_detail" placeholder="Opcional"></div><button onclick="addTask('folga')">Adicionar</button></div></article>
+  <!-- CALENDÁRIO -->
+  <section class="view" id="view-calendario" data-view="calendario" hidden aria-labelledby="calTitle">
+   <header class="view-head"><div><p class="eyebrow">PLANEJAMENTO</p><h1 class="title cal-title" id="calTitle">Mês</h1></div>
+    <div class="cal-nav"><button type="button" class="round-btn sand" data-action="cal-prev" aria-label="Mês anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg></button><button type="button" class="round-btn sand" data-action="cal-next" aria-label="Próximo mês"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button></div>
+   </header>
+   <div class="cal-layout">
+    <div>
+     <div class="cal-grid" id="calGrid" role="grid" aria-labelledby="calTitle"></div>
+     <div class="legend"><span><i class="lg lg-p"></i>Plantão</span><span><i class="lg lg-f"></i>Folga</span><span><i class="lg lg-c"></i>Dia comum</span><span><i class="lg lg-t"></i>Hoje</span><span><i class="lg lg-v"></i>Férias</span></div>
     </div>
-   </section>
+    <article class="card day-card" id="dayCard" aria-live="polite"></article>
+   </div>
+  </section>
 
-   <section id="cal" class="view">
-    <div class="page-heading"><div><p class="eyebrow">PLANEJAMENTO</p><h1>Calendário<span class="heading-period">.</span></h1><p class="page-subtitle">Visualize seu ciclo e ajuste dias específicos quando precisar.</p></div></div>
-    <article class="card calendar-card"><div class="calNav"><button class="icon-button" onclick="changeMonth(-1)" aria-label="Mês anterior">←</button><div class="label" id="calLabel"></div><button class="icon-button" onclick="changeMonth(1)" aria-label="Próximo mês">→</button></div><div class="calendar" id="calendar"></div><div class="legend"><span><i class="dot p"></i>Plantão</span><span><i class="dot f"></i>Folga</span><span><i class="dot u"></i>Sem escala</span><span><i class="dot v"></i>Férias</span><span><i class="dot override-dot"></i>Dia ajustado</span></div><div class="detailPanel" id="dayPanel" style="display:none"></div></article>
-   </section>
+  <!-- AJUSTES -->
+  <section class="view" id="view-ajustes" data-view="ajustes" hidden aria-labelledby="ajustesTitle">
+   <header class="view-head"><div><p class="eyebrow">CONTA</p><h1 class="title" id="ajustesTitle">Ajustes.</h1></div></header>
+   <div class="settings">
+    <div class="card profile-row"><span class="avatar avatar-night" data-avatar>A</span><span class="grow"><strong data-user-name>Você</strong><small id="userEmail"></small></span><button type="button" class="text-btn strong" data-action="edit-name">Editar</button></div>
+    <p class="eyebrow">SUA ROTINA</p>
+    <div class="card rows" id="routineRows"></div>
+    <p class="eyebrow">DADOS E CONTA</p>
+    <div class="card rows">
+     <button type="button" class="row-link" data-action="backup"><span>Backup e restauração</span><i class="chev" aria-hidden="true">›</i></button>
+     <button type="button" class="row-link" data-nav="privacidade"><span>Privacidade e ajuda</span><i class="chev" aria-hidden="true">›</i></button>
+     <button type="button" class="row-link cloud-only" data-action="sign-out"><span>Sair da conta</span><i class="chev" aria-hidden="true">›</i></button>
+     <button type="button" class="row-link danger" data-nav="excluir"><span id="deleteRowLabel">Excluir minha conta</span><i class="chev" aria-hidden="true">›</i></button>
+    </div>
+    <p class="fine center" id="syncDetail"></p>
+   </div>
+  </section>
 
-   <section id="ajustes" class="view">
-    <div class="page-heading"><div><p class="eyebrow">PREFERÊNCIAS</p><h1>Ajustes<span class="heading-period">.</span></h1><p class="page-subtitle">Configure seu ciclo, períodos de férias e cópias de segurança.</p></div></div>
-    <article class="card settings-card"><div class="section-heading"><div><h2>Ciclo de plantão</h2><p>Informe um dia conhecido para calcular seu calendário.</p></div></div><div class="presetRow"><button class="preset" onclick="applyPreset(1,3)">24x72</button><button class="preset" onclick="applyPreset(1,2)">24x48</button><button class="preset" onclick="applyPreset(1,1)">12x36 <small>aprox.</small></button></div><div class="form settings-form"><div class="field"><label class="lbl">Nome do turno</label><input type="text" id="s_turno" placeholder="Ex.: Equipe A"></div><div class="field"><label class="lbl">Dias de plantão seguidos</label><input type="number" min="1" id="s_work"></div><div class="field"><label class="lbl">Dias de folga seguidos</label><input type="number" min="1" id="s_rest"></div><div class="field"><label class="lbl">Um dia de plantão conhecido</label><input type="date" id="s_anchor"></div></div><p class="hint">Regimes com menos de 24h (como 12x36) são aproximados por dia inteiro.</p></article>
-    <article class="card settings-card"><div class="section-heading"><div><h2>Férias</h2><p>Marque o período para destacá-lo no calendário.</p></div></div><div class="form"><div class="field"><label class="lbl">Início</label><input type="date" id="s_vacStart"></div><div class="field"><label class="lbl">Fim</label><input type="date" id="s_vacEnd"></div></div></article>
-    <article class="card settings-card"><div class="section-heading"><div><h2>Seus dados</h2><p>Com sua conta, os dados sincronizam pelo Firebase e também ficam em cópia local. Baixe uma cópia para guardar ou transferir seus dados.</p></div></div><div class="form"><button class="secondary-button" onclick="exportData()">↓ Baixar cópia de segurança</button><label class="secondary-button file-button" for="importFile">Restaurar cópia</label><input type="file" id="importFile" accept="application/json,.json" onchange="importData(this)" hidden></div><p class="hint" id="backupMessage" role="status" aria-live="polite"></p></article>
-    <article class="card settings-card"><div class="section-heading"><div><h2>Privacidade e beta</h2><p>O código do site é público. Seus dados da rotina são guardados na nuvem por conta e as regras do Firebase limitam o acesso ao seu usuário. Este projeto usa serviços gratuitos e não inclui analytics.</p></div></div><p class="hint">Durante o beta, evite registrar informações altamente confidenciais. Para enviar feedback, abra uma solicitação pública no GitHub e não inclua senhas nem dados pessoais.</p><div class="form"><a class="secondary-button" href="PRIVACIDADE.html">Aviso de privacidade</a><a class="secondary-button" href="https://github.com/Aline-Cout/rotina/issues/new?title=Feedback%20Minha%20Rotina" target="_blank" rel="noopener">Enviar feedback</a><button class="danger-button" type="button" onclick="openDeleteAccountDialog()">Excluir minha conta e dados</button></div></article>
-    <div class="settings-footer"><span>Alterações salvas no dispositivo e na nuvem quando conectado.</span><button onclick="saveSettings()">Salvar ajustes</button></div>
-   </section>
-  </main>
-  <footer>Minha Rotina <span>·</span> beta pessoal gratuito</footer>
- </div>
+  <!-- EXCLUIR CONTA -->
+  <section class="view" id="view-excluir" data-view="excluir" hidden aria-labelledby="excluirTitle">
+   <button type="button" class="round-btn sand" data-nav="ajustes" aria-label="Voltar para ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+   <h1 class="title" id="excluirTitle">Excluir conta.</h1>
+   <div class="alert">
+    <strong>Isso não pode ser desfeito.</strong>
+    <p>Vamos apagar para sempre:</p>
+    <ul><li>suas rotinas e tarefas</li><li>sua escala e seu histórico</li><li class="cloud-only">seu login e o e-mail da conta</li></ul>
+   </div>
+   <p class="muted">Quer guardar uma cópia antes?</p>
+   <button type="button" class="text-btn strong" data-action="export">Exportar backup agora</button>
+   <form id="deleteForm" class="form-stack" novalidate>
+    <label class="field cloud-only"><span>Digite sua senha para confirmar</span><input id="deletePassword" type="password" autocomplete="current-password" maxlength="128" placeholder="Sua senha"></label>
+    <label class="check-row"><input type="checkbox" id="deleteConfirm"><span>Entendo que meus dados serão apagados para sempre.</span></label>
+    <p class="form-msg" id="deleteMsg" role="status" aria-live="polite"></p>
+    <div class="flow-actions"><button class="btn btn-danger" type="submit" id="deleteSubmit" disabled>Excluir minha conta</button><button class="text-btn center" type="button" data-nav="ajustes">Cancelar</button></div>
+   </form>
+  </section>
+
+  <!-- PRIVACIDADE E AJUDA -->
+  <section class="view" id="view-privacidade" data-view="privacidade" hidden aria-labelledby="privTitle">
+   <button type="button" class="round-btn sand" data-nav="ajustes" aria-label="Voltar para ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+   <h1 class="title" id="privTitle">Privacidade e ajuda.</h1>
+   <div class="card pad">
+    <strong>Em resumo</strong>
+    <ul class="bullets"><li>Guardamos só o que você cria no app e o e-mail da conta.</li><li>Não vendemos nem compartilhamos seus dados.</li><li>Você pode exportar ou excluir tudo quando quiser.</li></ul>
+    <a class="text-btn strong" href="PRIVACIDADE.html">Ler o aviso completo</a>
+   </div>
+   <div class="card rows">
+    <a class="row-link" href="ROTINA.html#excluir-conta"><span>Excluir conta pela web<small>Para quem já desinstalou o app</small></span><i class="chev" aria-hidden="true">›</i></a>
+    <a class="row-link" id="contactLink" href="#"><span>Falar com a gente<small id="contactLabel">[SEU E-MAIL DE CONTATO]</small></span><i class="chev" aria-hidden="true">›</i></a>
+    <a class="row-link" href="https://github.com/Aline-Cout/rotina/issues/new?title=Sugest%C3%A3o%20Revezo" target="_blank" rel="noopener noreferrer"><span>Enviar sugestão<small>Abre uma página pública no GitHub. Não inclua dados pessoais.</small></span><i class="chev" aria-hidden="true">›</i></a>
+   </div>
+   <p class="fine">O Revezo ajuda a organizar rotinas e não substitui orientação profissional.</p>
+   <p class="fine center">Revezo · versão 1.0</p>
+  </section>
+ </main>
+
+ <nav class="tabbar" aria-label="Navegação principal">
+  <button type="button" data-nav="hoje"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.6 12.2 2.3 2.3 4.6-4.8"/></svg><span>Hoje</span></button>
+  <button type="button" data-nav="rotinas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg><span>Rotinas</span></button>
+  <button type="button" data-nav="calendario"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M9 3.5v4M15 3.5v4"/></svg><span>Calendário</span></button>
+  <button type="button" data-nav="ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Ajustes</span></button>
+ </nav>
 </div>
-<dialog class="task-dialog" id="taskDialog">
- <form id="newTaskForm" method="dialog" onsubmit="event.preventDefault();addExtraTask()">
-  <div class="dialog-heading"><div><p class="eyebrow">QUADRO DE HOJE</p><h2>Nova tarefa</h2></div><button type="button" class="icon-button" aria-label="Fechar" onclick="document.getElementById('taskDialog').close()">×</button></div>
-  <p class="page-subtitle">Adicione uma tarefa pontual para hoje.</p>
-  <div class="field"><label class="lbl" for="newTaskTitle">Nome da tarefa</label><input id="newTaskTitle" type="text" placeholder="Ex.: Fazer caminhada" required maxlength="120"></div>
-  <div class="field"><label class="lbl" for="newTaskDetail">Detalhes <span class="optional">(opcional)</span></label><input id="newTaskDetail" type="text" placeholder="O que você precisa lembrar?" maxlength="240"></div>
-  <div class="field"><label class="lbl" for="newTaskTime">Horário <span class="optional">(opcional)</span></label><input id="newTaskTime" type="time"></div>
-  <div class="dialog-actions"><button type="button" class="secondary-button" onclick="document.getElementById('taskDialog').close()">Cancelar</button><button type="submit">Adicionar tarefa</button></div>
- </form>
+
+<!-- Folha inferior genérica (mover cartão, editar, ajustes) -->
+<dialog class="sheet" id="sheet" aria-labelledby="sheetTitle">
+ <div class="sheet-grip" aria-hidden="true"></div>
+ <p class="eyebrow" id="sheetEyebrow"></p>
+ <h2 class="sheet-title" id="sheetTitle"></h2>
+ <div id="sheetBody"></div>
 </dialog>
-<dialog class="task-dialog" id="deleteAccountDialog">
- <form id="deleteAccountForm" onsubmit="deleteAccountAndData(event)">
-  <div class="dialog-heading"><div><p class="eyebrow">AÇÃO IRREVERSÍVEL</p><h2>Excluir conta e dados</h2></div><button type="button" class="icon-button" aria-label="Fechar" onclick="document.getElementById('deleteAccountDialog').close()">×</button></div>
-  <p class="page-subtitle">A conta e a cópia sincronizada serão excluídas. Baixe seu backup antes, se quiser guardar seus dados. Para confirmar que é você, informe a senha desta conta.</p>
-  <div class="field"><label class="lbl" for="deleteAccountPassword">Senha da conta</label><input id="deleteAccountPassword" type="password" autocomplete="current-password" required></div>
-  <p class="auth-message error" id="deleteAccountMessage" role="status" aria-live="polite"></p>
-  <div class="dialog-actions"><button type="button" class="secondary-button" onclick="document.getElementById('deleteAccountDialog').close()">Cancelar</button><button class="danger-button" type="submit">Excluir conta e dados</button></div>
- </form>
-</dialog>
-<script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-app-compat.js" defer></script>
-<script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-auth-compat.js" defer></script>
-<script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore-compat.js" defer></script>
-<script src="firebase-config.js" defer></script>
-<script src="app.js?v=data-safety-status-control-20261116" defer></script>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden><span id="toastText"></span><button type="button" id="toastAction" hidden></button></div>
+
+<div class="boot" id="boot" aria-hidden="true"><svg class="logo" viewBox="0 0 40 40"><path class="logo-fill" d="M19 4.5a15.5 15.5 0 0 0 0 31z"/><path class="logo-line" d="M22.5 5.6a14.6 14.6 0 0 1 0 28.8z"/></svg></div>
+
+<script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-app-compat.js" defer crossorigin="anonymous" integrity="sha384-aUtWR1iCiOCHS8pn1nKNXMZm3I/eDrV63IXWXgE+mHHqJfYTWYV+jGk0sCXz57+U"></script>
+<script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-auth-compat.js" defer crossorigin="anonymous" integrity="sha384-ZRqyA8Xkw0A6FmVya9A0Werzt9yjKKAp2TCzqVJjHK1O3oyb0z9jMxpkWPVoFtUm"></script>
+<script src="https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore-compat.js" defer crossorigin="anonymous" integrity="sha384-jxdN9nS+cvQavyzo/bNcMoHfxvk0kWtPAfPDRq3EQ/wvbCVLNheaVIphKWMD4/g0"></script>
+<script src="firebase-config.js?v=revezo-1.0.0" defer></script>
+<script src="core.js?v=revezo-1.0.0" defer></script>
+<script src="app.js?v=revezo-1.0.0" defer></script>
 </body>
 </html>
-
-
-

@@ -1,9 +1,38 @@
 rules_version = '2';
+// Revezo · regras do Cloud Firestore
+// Cada conta só lê e grava o próprio documento users/{uid}/appData/main,
+// somente depois de confirmar o e-mail, e somente com os campos conhecidos.
+// Publique em: Console do Firebase > Firestore Database > Regras > Publicar.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{userId}/appData/{document} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
     }
+
+    function isVerified() {
+      return request.auth.token.email_verified == true;
+    }
+
+    function isValidAppData() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['version', 'settings', 'templates', 'overrides', 'checks', 'dayExtras'])
+        && d.keys().hasAll(['version', 'settings', 'templates'])
+        && d.version is int
+        && d.settings is map
+        && d.templates is map
+        && (!('overrides' in d) || d.overrides is map)
+        && (!('checks' in d) || d.checks is map)
+        && (!('dayExtras' in d) || d.dayExtras is map);
+    }
+
+    match /users/{userId}/appData/main {
+      allow read: if isOwner(userId) && isVerified();
+      allow create, update: if isOwner(userId) && isVerified() && isValidAppData();
+      // Excluir é permitido mesmo sem e-mail confirmado, para que qualquer conta possa apagar seus dados.
+      allow delete: if isOwner(userId);
+    }
+
+    // Todo o resto é negado por padrão.
   }
 }
-

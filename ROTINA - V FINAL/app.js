@@ -1,536 +1,1127 @@
+/* Revezo · interface, conta e sincronização.
+ * Regras de segurança deste arquivo:
+ *  - nenhum handler inline (a CSP bloqueia); tudo via data-action / data-nav;
+ *  - todo texto do usuário passa por esc() antes de virar HTML;
+ *  - todo dado externo (nuvem, backup, localStorage) passa por C.sanitizeData().
+ */
+(() => {
+'use strict';
+const C = window.RevezoCore;
+const $ = id => document.getElementById(id);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = C.escapeHTML;
 
-const todayStr=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
-const fmtBR=s=>{const[y,m,d]=s.split('-');return `${d}/${m}/${y}`};
-const weekdayName=s=>{const d=new Date(s+'T00:00:00');return ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][d.getDay()]};
-const daysBetween=(a,b)=>Math.round((new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/86400000);
+const APP_URL = 'https://aline-cout.github.io/rotina/ROTINA%20-%20V%20FINAL/ROTINA.html';
+// Preencha antes do lançamento (aparece em Privacidade e ajuda). Vazio = mostra o espaço reservado.
+const CONTACT_EMAIL = '';
 
-function defaultTemplates(){
- return {
-  folga:[
-   {id:'f1',time:'07:00',title:'☀️ Começar o dia',detail:'Defina um ritmo que funcione para você'},
-   {id:'f2',time:'08:00',title:'🏃 Movimento',detail:'Treino, caminhada ou alongamento'},
-   {id:'f3',time:'09:00',title:'🏠 Organizar o espaço',detail:'Uma pequena tarefa de casa'},
-   {id:'f4',time:'10:00',title:'🎯 Prioridade do dia',detail:'Avance em uma tarefa importante'},
-   {id:'f5',time:'12:00',title:'🍽️ Pausa para almoço',detail:'Descanse e recarregue'},
-   {id:'f6',time:'14:00',title:'📚 Aprender algo',detail:'Estudo, leitura ou prática'},
-   {id:'f7',time:'16:00',title:'☕ Fazer uma pausa',detail:'Um intervalo longe das telas'},
-   {id:'f8',time:'17:00',title:'🧹 Resolver pendências',detail:'Escolha o que cabe no seu dia'},
-   {id:'f9',time:'20:00',title:'✅ Revisar o dia',detail:'Anote o que deseja continuar amanhã'},
-   {id:'f10',time:'22:00',title:'🌙 Desacelerar',detail:'Prepare-se para descansar'}
-  ],
-  plantao:[
-   {id:'p1',time:'06:00',title:'☀️ Começar o dia',detail:'Organize-se antes do turno'},
-   {id:'p2',time:'07:00',title:'🎒 Preparar para o trabalho',detail:'Confira o que precisa levar'},
-   {id:'p3',time:'08:00',title:'🧭 Início do turno',detail:'Priorize as tarefas do trabalho'},
-   {id:'p4',time:'12:00',title:'💧 Pausa e hidratação',detail:'Faça uma pausa quando puder'}
-  ]
- };
+const K = {
+  data: uid => `revezo:data:${uid}`,
+  base: uid => `revezo:base:${uid}`,
+  pending: uid => `revezo:pending:${uid}`,
+  local: 'revezo:data:local',
+  legacyUser: uid => `rotinaAppData:user:${uid}`,
+  legacy: 'rotinaAppData',
+  legacyHandled: 'revezo:legacyHandled'
+};
+const LEGACY_KEYS = ['appSettings', 'appTemplates', 'appOverrides', 'appChecks', 'appDayExtras'];
+const store = {
+  get(k) { try { const v = localStorage.getItem(k); return v === null ? null : JSON.parse(v); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); return true; } catch (e) { return false; } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } }
+};
+
+const TYPE_NAME = { plantao: 'Plantão', folga: 'Folga', comum: 'Dia comum' };
+const MODE_NAME = { escala: 'Trabalho em escala', similar: 'Parecidos entre si', unsure: 'Ainda não sei' };
+const STATUS_NAME = { todo: 'A fazer', doing: 'Em foco', done: 'Feito' };
+const ICON_TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+
+// ---------- Estado ----------
+let data = C.emptyData();
+let mode = 'cloud';                 // 'cloud' | 'local'
+let auth = null, db = null, user = null;
+let unsub = null, cloudReady = false, writeTimer = null, writePending = false, syncState = 'idle';
+let pendingChoice = null;
+let onboardingActive = false, onb = null;
+let currentView = 'hoje', tplTab = null, selectedDate = null;
+let calY, calM;
+let lastToday = today();
+let deleteIntent = location.hash === '#excluir-conta';
+
+function today() { return C.toDateStr(new Date()); }
+function firebaseConfigured() {
+  const c = window.ROUTINA_FIREBASE_CONFIG || {};
+  return !!(c.apiKey && c.authDomain && c.projectId && c.appId && !String(c.apiKey).includes('PREENCHER'));
+}
+function userName() { return data.settings.name || (user && user.displayName) || ''; }
+
+// ============================================================
+// Telas
+// ============================================================
+const SCREENS = ['welcome', 'login', 'signup', 'onbMode', 'onbScale', 'verify', 'dataChoice', 'app'];
+function showScreen(id) {
+  for (const s of SCREENS) $(s).hidden = s !== id;
+  $('boot').classList.add('done');
+  window.scrollTo(0, 0);
+  if (id === 'app') { renderAll(); return; }
+  const h = $(id).querySelector('h1');
+  if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+}
+function setMsg(id, text, error = false) { const el = $(id); el.textContent = text || ''; el.classList.toggle('error', !!error); }
+function showMessage(title, text) {
+  pendingChoice = null;
+  $('dataChoiceTitle').textContent = title;
+  $('dataChoiceText').textContent = text;
+  $('choiceCloud').hidden = true; $('choiceDevice').hidden = true; $('choiceEmpty').hidden = true; $('choiceRetry').hidden = false;
+  showScreen('dataChoice');
 }
 
-const activitySuggestions=[
- {group:'Começo e fim do dia',items:[
-  ['☀️ Acordar com calma','Levantar, abrir a janela e começar sem pressa','07:00'],
-  ['🛏️ Arrumar a cama','Deixar o quarto organizado','07:10'],
-  ['🗓️ Planejar o dia','Escolher até três prioridades','07:30'],
-  ['🌙 Preparar para dormir','Desacelerar e deixar o dia seguinte encaminhado','21:30']
- ]},
- {group:'Saúde e bem-estar',items:[
-  ['💧 Beber água','Fazer uma pausa para se hidratar','09:00'],
-  ['🏃 Fazer exercício','Caminhada, treino ou atividade que você goste','08:00'],
-  ['🧘 Alongar e respirar','Alguns minutos para relaxar o corpo','10:00'],
-  ['🥗 Fazer uma refeição','Reservar um momento para comer com atenção','12:00']
- ]},
- {group:'Casa e vida pessoal',items:[
-  ['🧹 Organizar um espaço','Escolher uma pequena tarefa da casa','10:30'],
-  ['🧺 Cuidar das roupas','Separar, lavar ou guardar roupas','11:00'],
-  ['🛒 Resolver uma pendência','Mercado, farmácia ou outra tarefa externa','15:00'],
-  ['👨‍👩‍👧 Tempo com pessoas queridas','Separar um momento sem distrações','19:00']
- ]},
- {group:'Trabalho e estudos',items:[
-  ['🎯 Avançar em uma prioridade','Dedicar um bloco de foco à tarefa mais importante','09:00'],
-  ['📚 Estudar ou praticar','Avançar em um curso, leitura ou projeto pessoal','14:00'],
-  ['📨 Conferir mensagens','Responder o que for importante e organizar o restante','10:00'],
-  ['✅ Revisar tarefas','Atualizar o que foi concluído e o que ficou pendente','17:00']
- ]},
- {group:'Pausas e descanso',items:[
-  ['☕ Fazer uma pausa','Levantar, descansar os olhos e respirar','10:30'],
-  ['🍃 Tomar um ar','Dar uma volta ou ficar um pouco ao ar livre','16:00'],
-  ['🎨 Fazer algo por prazer','Hobby, música, leitura ou atividade criativa','18:00'],
-  ['📵 Desconectar das telas','Reservar um tempo offline antes de dormir','20:30']
- ]}
-];
-const flatActivitySuggestions=activitySuggestions.flatMap(group=>group.items.map(item=>({...item,group:group.group})));
-
-function readStored(key,fallback){try{const value=localStorage.getItem(key);return value===null?fallback:JSON.parse(value)}catch(e){return fallback}}
-const storedApp=readStored('rotinaAppData',null);
-const hasLegacyStandaloneData=['appSettings','appTemplates','appOverrides','appChecks','appDayExtras'].some(key=>localStorage.getItem(key)!==null);
-let settings=(storedApp&&storedApp.settings)||readStored('appSettings',{turno:'Delta',work:1,rest:3,anchor:'',vacStart:'',vacEnd:''});
-let templates=(storedApp&&storedApp.templates)||readStored('appTemplates',defaultTemplates());
-let overrides=(storedApp&&storedApp.overrides)||readStored('appOverrides',{});
-let checks=(storedApp&&storedApp.checks)||readStored('appChecks',{});
-let dayExtras=(storedApp&&storedApp.dayExtras)||readStored('appDayExtras',{});
-const legacyDataSnapshot=storedApp||(hasLegacyStandaloneData?{version:1,settings,templates,overrides,checks,dayExtras}:null);
-let calYear,calMonth,selectedDate=null;
-{const t=new Date();calYear=t.getFullYear();calMonth=t.getMonth();}
-
-function appData(){return {version:1,settings,templates,overrides,checks,dayExtras}}
-const LEGACY_STORAGE_KEY='rotinaAppData';
-const accountStorageKey=uid=>`rotinaAppData:user:${uid}`;
-let cloudUser=null,cloudReady=false,cloudUnsubscribe=null,cloudTimer=null,lastCloudJSON='',pendingDataChoice=null,cloudWritePending=false,authMode='login',localFallbackMode=false;
-function readLocalAppData(key){try{const raw=localStorage.getItem(key);return raw?JSON.parse(raw):null}catch(e){return null}}
-function readDeviceData(uid){return readLocalAppData(accountStorageKey(uid))||readLocalAppData(LEGACY_STORAGE_KEY)||legacyDataSnapshot}
-function saveLocalAppData(serialized){if(!cloudUser&&firebaseConfigured()&&!localFallbackMode)return false;localStorage.setItem(cloudUser?accountStorageKey(cloudUser.uid):LEGACY_STORAGE_KEY,serialized);return true}
-function showMainApp(){document.getElementById('dataChoiceScreen').hidden=true;document.getElementById('emailVerificationScreen').hidden=true;document.getElementById('authScreen').hidden=true;document.getElementById('appShell').hidden=false}
-function saveAll(sync=true){
- try{
-  const serialized=JSON.stringify(appData());
-  const savedLocally=saveLocalAppData(serialized);
-  const canSync=sync&&cloudReady&&cloudUser;
-  if(!savedLocally&&!canSync){setSaveMessage('Entre na conta para salvar suas alterações.',true);return false}
-  const status=document.getElementById('saveStatus');
-  if(status){status.textContent=cloudUser?'Salvo neste dispositivo · sincronizando…':firebaseConfigured()?'Salvo neste dispositivo · sincronização indisponível':'Salvo neste dispositivo';status.classList.remove('error')}
-  if(canSync){clearTimeout(cloudTimer);cloudWritePending=true;cloudTimer=setTimeout(()=>writeCloud(serialized),450)}
-  return true;
- }catch(e){
-  const status=document.getElementById('saveStatus');
-  if(status){status.textContent='Não foi possível salvar. Exporte uma cópia.';status.classList.add('error')}
-  return false;
- }
-}
-function applyAppData(data){
- if(!data)return;
- settings=data.settings||settings;templates=data.templates||templates;overrides=data.overrides||{};checks=data.checks||{};dayExtras=data.dayExtras||{};
- saveLocalAppData(JSON.stringify(appData()));
- fillSettingsForm();renderFeriasBadge();renderHoje();renderEditors();renderCalendar();
-}
-function setSaveMessage(message,error=false){const el=document.getElementById('saveStatus');if(el){el.textContent=message;el.classList.toggle('error',error)}}
-function firebaseConfigured(){const c=window.ROUTINA_FIREBASE_CONFIG||{};return !!(c.apiKey&&c.authDomain&&c.projectId&&c.appId&&!c.apiKey.includes('PREENCHER'))}
-function setAuthMessage(message,error=false){const el=document.getElementById('authMessage');if(el){el.textContent=message;el.classList.toggle('error',error)}}
-function setAuthMode(mode){authMode=mode==='signup'?'signup':'login';const signup=authMode==='signup';document.getElementById('authTitle').textContent=signup?'Criar conta grátis':'Entrar na minha rotina';document.getElementById('authSubmit').innerHTML=`<span>${signup?'Criar conta':'Entrar'}</span><span class="auth-submit-icon" aria-hidden="true">→</span>`;document.getElementById('loginModeButton').classList.toggle('active',!signup);document.getElementById('signupModeButton').classList.toggle('active',signup);document.getElementById('loginModeButton').setAttribute('aria-pressed',String(!signup));document.getElementById('signupModeButton').setAttribute('aria-pressed',String(signup));document.getElementById('authPassword').autocomplete=signup?'new-password':'current-password';document.getElementById('authPassword').minLength=6;document.getElementById('authPassword').placeholder=signup?'Mínimo de 6 caracteres':'Senha da Minha Rotina';setAuthMessage('')}
-async function submitAuth(event){event.preventDefault();if(!window.routineAuth)return;const email=document.getElementById('authEmail').value.trim(),password=document.getElementById('authPassword').value;try{setAuthMessage('Conectando…');if(authMode==='login')await window.routineAuth.signInWithEmailAndPassword(email,password);else{if(password.length<6){setAuthMessage('Use pelo menos 6 caracteres para criar sua senha.',true);return}const credential=await window.routineAuth.createUserWithEmailAndPassword(email,password);window.routineAuth.languageCode='pt-BR';await credential.user.sendEmailVerification({url:'https://aline-cout.github.io/rotina/ROTINA%20-%20V%20FINAL/ROTINA.html',handleCodeInApp:false});showEmailVerification(credential.user,'Enviamos um link de confirmação. Confirme o endereço para acessar sua rotina.')}}catch(e){const msgs={ 'auth/invalid-email':'Confira o endereço de e-mail.','auth/user-not-found':'Conta não encontrada. Confira o e-mail ou use Criar conta.','auth/wrong-password':'Senha incorreta.','auth/invalid-credential':'E-mail ou senha inválidos. Se esqueceu, use “Esqueci minha senha”.','auth/email-already-in-use':'Este e-mail já está cadastrado. Selecione “Entrar” acima para acessar sua conta.','auth/weak-password':'Use pelo menos 6 caracteres para criar sua senha.','auth/operation-not-allowed':'Ative E-mail/senha na configuração de autenticação do Firebase.'};if(window.routineAuth.currentUser&&!window.routineAuth.currentUser.emailVerified)showEmailVerification(window.routineAuth.currentUser,'Não foi possível enviar o link agora. Use “Reenviar link de confirmação” abaixo.');else setAuthMessage(msgs[e.code]||'Não foi possível entrar. Confira sua conexão e a configuração Firebase.',true)}}
-function showEmailVerification(user,message=''){document.getElementById('authScreen').hidden=true;document.getElementById('appShell').hidden=true;document.getElementById('dataChoiceScreen').hidden=true;document.getElementById('emailVerificationScreen').hidden=false;document.getElementById('emailVerificationText').textContent=`A conta ${user?.email||'deste e-mail'} ainda não foi confirmada. Abra o link recebido para liberar o acesso aos dados; se não o recebeu, peça outro abaixo.`;const msg=document.getElementById('verificationMessage');msg.textContent=message;msg.classList.remove('error')}
-async function resendVerificationEmail(){const user=window.routineAuth?.currentUser;if(!user)return;try{window.routineAuth.languageCode='pt-BR';await user.sendEmailVerification({url:'https://aline-cout.github.io/rotina/ROTINA%20-%20V%20FINAL/ROTINA.html',handleCodeInApp:false});const msg=document.getElementById('verificationMessage');msg.textContent='Enviamos outro link de confirmação.';msg.classList.remove('error')}catch(e){const msg=document.getElementById('verificationMessage');msg.textContent=e.code==='auth/too-many-requests'?'Muitas tentativas. Aguarde alguns minutos antes de pedir outro link.':'Não foi possível enviar. Confira sua conexão e tente novamente.';msg.classList.add('error')}}
-async function refreshVerificationStatus(){const user=window.routineAuth?.currentUser;if(!user)return;try{await user.reload();const current=window.routineAuth.currentUser;if(current?.emailVerified){document.getElementById('emailVerificationScreen').hidden=true;loadCloudUser(current)}else{const msg=document.getElementById('verificationMessage');msg.textContent='Ainda não encontramos a confirmação. Abra o link do e-mail e tente novamente.';msg.classList.remove('error')}}catch(e){const msg=document.getElementById('verificationMessage');msg.textContent='Não foi possível conferir agora. Tente novamente em instantes.';msg.classList.add('error')}}
-async function resetPassword(){const email=document.getElementById('authEmail').value.trim();if(!email){setAuthMessage('Informe seu e-mail para receber o link de redefinição.',true);return}try{window.routineAuth.languageCode='pt-BR';await window.routineAuth.sendPasswordResetEmail(email,{url:'https://aline-cout.github.io/rotina/ROTINA%20-%20V%20FINAL/ROTINA.html',handleCodeInApp:false});setAuthMessage('Enviamos um link para redefinir sua senha. Depois de criar a nova senha, use “Continuar para Minha Rotina” no e-mail para voltar e entrar com ela.')}catch(e){const msgs={'auth/invalid-email':'Confira o endereço de e-mail.','auth/unauthorized-continue-uri':'O endereço de retorno ainda não está autorizado no Firebase.','auth/invalid-continue-uri':'O endereço de retorno do app está inválido.'};setAuthMessage(msgs[e.code]||'Não foi possível enviar o link. Confira o e-mail e a configuração Firebase.',true)}}
-async function signOutUser(){if(window.routineAuth)await window.routineAuth.signOut()}
-async function writeCloud(serialized){if(!cloudReady||!cloudUser)return;try{setSaveMessage('Sincronizando…');await window.routineDoc(cloudUser.uid).set(JSON.parse(serialized));lastCloudJSON=serialized;cloudWritePending=false;setSaveMessage('Sincronizado com sua conta')}catch(e){cloudWritePending=false;setSaveMessage('Sem conexão · dados salvos neste dispositivo',true)}}
-function showDataChoice(deviceData,cloudData){
- pendingDataChoice={deviceData,cloudData};
- document.getElementById('authScreen').hidden=true;document.getElementById('appShell').hidden=true;document.getElementById('dataChoiceScreen').hidden=false;
- const hasCloud=!!cloudData,account=cloudUser?.email||'esta conta';
- document.getElementById('dataChoiceTitle').textContent=hasCloud?'Qual cópia deseja manter?':'Há dados neste aparelho';
- document.getElementById('dataChoiceText').textContent=hasCloud
-  ?`Encontramos uma cópia local diferente dos dados da nuvem de ${account}. Escolher a cópia deste aparelho substituirá os dados que estão na nuvem.`
-  :`Encontramos dados antigos neste navegador. Eles só serão enviados para a conta ${account} se você escolher importar.`;
- document.getElementById('useDeviceData').hidden=!deviceData;
- document.getElementById('useCloudData').hidden=!hasCloud;
- document.getElementById('startEmptyData').hidden=hasCloud;
-}
-function freshAppData(){settings={turno:'',work:1,rest:1,anchor:'',vacStart:'',vacEnd:''};templates=defaultTemplates();overrides={};checks={};dayExtras={};return appData()}
-async function resolveDataChoice(choice){
- if(!pendingDataChoice||!cloudUser)return;
- let data;
- if(choice==='device')data=pendingDataChoice.deviceData;
- else if(choice==='cloud')data=pendingDataChoice.cloudData;
- else data=freshAppData();
- pendingDataChoice=null;applyAppData(data);lastCloudJSON=JSON.stringify(appData());cloudReady=true;showMainApp();
- if(choice==='cloud')setSaveMessage('Sincronizado com sua conta');else await writeCloud(lastCloudJSON);
-}
-function loadCloudUser(user){
- if(user&&!user.emailVerified){if(cloudUnsubscribe){cloudUnsubscribe();cloudUnsubscribe=null}cloudUser=user;cloudReady=false;pendingDataChoice=null;showEmailVerification(user);return}
- const nextUid=user?.uid||null,previousUid=cloudUser?.uid||null;
- if(nextUid!==previousUid){lastCloudJSON='';cloudWritePending=false}
- cloudUser=user;cloudReady=false;pendingDataChoice=null;
- if(cloudUnsubscribe){cloudUnsubscribe();cloudUnsubscribe=null}
- if(!user){document.getElementById('authScreen').hidden=false;document.getElementById('appShell').hidden=true;document.getElementById('dataChoiceScreen').hidden=true;document.getElementById('emailVerificationScreen').hidden=true;cloudUser=null;return}
- document.getElementById('accountEmail').textContent=user.email||'Conta';
- const ref=window.routineDoc(user.uid);
- cloudUnsubscribe=ref.onSnapshot(snapshot=>{
-  if(pendingDataChoice)return;
-  const localData=readDeviceData(user.uid);
-  if(snapshot.exists){
-   const data=snapshot.data(),serialized=JSON.stringify(data);
-   if(cloudReady&&cloudWritePending&&serialized===lastCloudJSON)return;
-   const localSerialized=localData?JSON.stringify(localData):'';
-   const hasUnsyncedLocal=!!localSerialized&&localSerialized!==lastCloudJSON&&localSerialized!==serialized;
-   if(localData&&localSerialized!==serialized&&(!cloudReady||hasUnsyncedLocal)){showDataChoice(localData,data);return}
-   if(serialized!==lastCloudJSON){applyAppData(data);lastCloudJSON=serialized}
-   cloudReady=true;showMainApp();setSaveMessage('Sincronizado com sua conta');
-  }else if(!cloudReady){
-   if(localData){showDataChoice(localData,null);return}
-   const initial=JSON.stringify(appData());saveLocalAppData(initial);lastCloudJSON=initial;cloudReady=true;showMainApp();writeCloud(initial);
+// ============================================================
+// Inicialização
+// ============================================================
+function boot() {
+  bindEvents();
+  const now = new Date(); calY = now.getFullYear(); calM = now.getMonth();
+  updateOnline();
+  if (!firebaseConfigured()) { startLocal(); return; }
+  if (!window.firebase) {
+    showMessage('Não foi possível conectar.', 'O serviço de contas não carregou. Confira sua conexão e tente novamente. Seus dados continuam guardados.');
+    return;
   }
- },()=>{
-  const localData=readLocalAppData(accountStorageKey(user.uid));
-  if(localData){applyAppData(localData);showMainApp()}else{document.getElementById('authScreen').hidden=true;document.getElementById('appShell').hidden=true;document.getElementById('dataChoiceScreen').hidden=false;document.getElementById('dataChoiceTitle').textContent='Não foi possível conectar';document.getElementById('dataChoiceText').textContent='Confira sua conexão e atualize a página. Os dados locais desta conta foram preservados.';document.getElementById('useDeviceData').hidden=true;document.getElementById('useCloudData').hidden=true;document.getElementById('startEmptyData').hidden=true}
-  cloudReady=true;setSaveMessage('Sem conexão · dados salvos neste dispositivo',true);
- });
-}
-function openDeleteAccountDialog(){
- document.getElementById('deleteAccountPassword').value='';document.getElementById('deleteAccountMessage').textContent='';document.getElementById('deleteAccountDialog').showModal();
-}
-async function deleteAccountAndData(event){
- event.preventDefault();const user=window.routineAuth?.currentUser;if(!user)return;
- try{
-  const password=document.getElementById('deleteAccountPassword').value;
-  const credential=firebase.auth.EmailAuthProvider.credential(user.email,password);
-  await user.reauthenticateWithCredential(credential);
-  await window.routineDoc(user.uid).delete();
-  await user.delete();
-  localStorage.removeItem(accountStorageKey(user.uid));
-  document.getElementById('deleteAccountDialog').close();
- }catch(e){
-  const messages={'auth/wrong-password':'Senha incorreta. Confira e tente novamente.','auth/invalid-credential':'Senha incorreta. Confira e tente novamente.','auth/too-many-requests':'Muitas tentativas. Aguarde um pouco e tente novamente.','auth/requires-recent-login':'Não foi possível confirmar a sessão. Saia e entre novamente antes de excluir a conta.'};
-  document.getElementById('deleteAccountMessage').textContent=messages[e.code]||'Não foi possível excluir a conta. Confira sua conexão e tente novamente.';
- }
-}
-function initCloud(){if(!firebaseConfigured()){document.getElementById('authScreen').hidden=true;document.getElementById('appShell').hidden=false;setSaveMessage('Modo local · dados neste dispositivo');saveAll(false);return}if(!window.firebase){localFallbackMode=true;document.getElementById('authScreen').hidden=true;document.getElementById('appShell').hidden=false;setSaveMessage('Firebase indisponível · salvando neste dispositivo',true);saveAll(false);return}try{firebase.initializeApp(window.ROUTINA_FIREBASE_CONFIG);window.routineAuth=firebase.auth();const db=firebase.firestore();window.routineDoc=uid=>db.collection('users').doc(uid).collection('appData').doc('main');window.routineAuth.onAuthStateChanged(loadCloudUser)}catch(e){document.getElementById('authScreen').hidden=false;document.getElementById('appShell').hidden=true;setAuthMessage('Falha ao iniciar Firebase. Confira firebase-config.js.',true)}}
-function exportData(){
- const backup={app:'Minha Rotina',version:1,exportedAt:new Date().toISOString(),settings,templates,overrides,checks,dayExtras};
- const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));
- const link=document.createElement('a');link.href=url;link.download=`minha-rotina-${todayStr()}.json`;link.click();URL.revokeObjectURL(url);
- document.getElementById('backupMessage').textContent='Cópia de segurança baixada.';
-}
-function importData(input){
- const file=input.files&&input.files[0];if(!file)return;
- const reader=new FileReader();
- reader.onload=()=>{try{
-  const data=JSON.parse(reader.result);
-  if(data.app!=='Minha Rotina'||!data.settings||!data.templates||!data.checks)throw new Error('Arquivo inválido');
-  settings=data.settings;templates=data.templates;overrides=data.overrides||{};checks=data.checks||{};dayExtras=data.dayExtras||{};
-  const saved=saveAll();fillSettingsForm();renderFeriasBadge();renderHoje();renderEditors();renderCalendar();
-  document.getElementById('backupMessage').textContent=saved?'Cópia restaurada com sucesso.':'Dados carregados, mas não foi possível gravá-los neste dispositivo.';
- }catch(e){document.getElementById('backupMessage').textContent='Não foi possível ler esse arquivo. Selecione uma cópia válida do app.';}
- input.value='';};
- reader.readAsText(file);
-}
-// normaliza um registro de check (aceita formato antigo boolean e o novo {done,time})
-function getCheckState(date,taskId){
- if(!checks[date]) checks[date]={};
- const entry=checks[date][taskId];
- if(entry===undefined) return {done:false,time:null,status:'todo'};
- if(typeof entry==='boolean') return {done:entry,time:null,status:entry?'done':'todo'};
- const status=entry.status||(entry.done?'done':'todo');
- return {...entry,status,done:status==='done'||!!entry.done};
-}
-function setCheckDone(date,taskId,done){
- setTaskStatus(date,taskId,done?'done':'todo');
-}
-function setCheckTime(date,taskId,time){
- if(!checks[date]) checks[date]={};
- const cur=getCheckState(date,taskId);
- checks[date][taskId]={...cur,time};
- saveAll(); renderHoje();
-}
-function addExtraTask(){
- const time=document.getElementById('newTaskTime').value;
- const title=document.getElementById('newTaskTitle').value.trim();
- const detail=document.getElementById('newTaskDetail').value.trim();
- if(!title) return;
- const t=todayStr();
- if(!dayExtras[t]) dayExtras[t]=[];
- dayExtras[t].push({id:'x'+Date.now(),time,title,detail});
- document.getElementById('newTaskForm').reset();
- document.getElementById('taskDialog').close();
- saveAll(); renderHoje();
-}
-function setTaskStatus(date,taskId,status){
- if(!['todo','doing','done'].includes(status)) return;
- if(!checks[date]) checks[date]={};
- const current=getCheckState(date,taskId);
- checks[date][taskId]={...current,status,done:status==='done',time:current.time};
- saveAll();renderHoje();
-}
-function dragTask(event,date,taskId){
- if(event.target.closest('.task-status-select')){event.preventDefault();return}
- event.dataTransfer.effectAllowed='move';
- event.dataTransfer.setData('text/plain',JSON.stringify({date,taskId}));
- event.currentTarget.classList.add('dragging');
-}
-function allowTaskDrop(event){
- event.preventDefault();
- event.dataTransfer.dropEffect='move';
- event.currentTarget.classList.add('drop-active');
-}
-function clearDropState(event){event.currentTarget.classList.remove('drop-active')}
-function dropTask(event,status){
- event.preventDefault();
- const column=event.currentTarget;
- column.classList.remove('drop-active');
- try{const item=JSON.parse(event.dataTransfer.getData('text/plain'));setTaskStatus(item.date,item.taskId,status)}catch(e){return}
-}
-function focusNewTask(){
- const dialog=document.getElementById('taskDialog');
- document.getElementById('newTaskTime').value='';
- dialog.showModal();
- document.getElementById('newTaskTitle').focus();
-}
-function removeExtraTask(date,id){
- dayExtras[date]=(dayExtras[date]||[]).filter(x=>x.id!==id);
- saveAll(); renderHoje();
+  try {
+    firebase.initializeApp(window.ROUTINA_FIREBASE_CONFIG);
+    auth = firebase.auth();
+    auth.languageCode = 'pt-BR';
+    db = firebase.firestore();
+    auth.onAuthStateChanged(onAuth);
+  } catch (e) {
+    showMessage('Não foi possível iniciar.', 'Recarregue a página. Se o problema continuar, fale com a gente.');
+  }
+  registerSW();
 }
 
-function autoType(dateStr){
- if(!settings.anchor) return null;
- const cycle=settings.work+settings.rest;
- let diff=daysBetween(settings.anchor,dateStr);
- diff=((diff%cycle)+cycle)%cycle;
- return diff<settings.work?'plantao':'folga';
+function startLocal() {
+  mode = 'local';
+  document.body.classList.add('is-local');
+  const saved = store.get(K.local) || readLegacy();
+  if (saved) { data = C.pruneHistory(C.sanitizeData(saved), today()); persist(); showScreen('app'); maybeDeleteIntent(); }
+  else showScreen('welcome');
+  registerSW();
 }
-function dayType(dateStr){ return overrides[dateStr] || autoType(dateStr); }
-function isFerias(dateStr){ return settings.vacStart && settings.vacEnd && dateStr>=settings.vacStart && dateStr<=settings.vacEnd; }
-function isConfigured(){ return !!settings.anchor; }
+function readLegacy() {
+  const v = store.get(K.legacy);
+  if (v) return v;
+  if (!LEGACY_KEYS.some(k => { try { return localStorage.getItem(k) !== null; } catch (e) { return false; } })) return null;
+  return { version: 1, settings: store.get('appSettings'), templates: store.get('appTemplates'), overrides: store.get('appOverrides'), checks: store.get('appChecks'), dayExtras: store.get('appDayExtras') };
+}
+function registerSW() {
+  if (!('serviceWorker' in navigator)) return;
+  const okHost = location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname);
+  if (okHost) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 
-function show(id,el){
- document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));
- document.getElementById(id).classList.add('active');
- document.querySelectorAll('.nav-link').forEach(x=>x.classList.remove('active'));
- el.classList.add('active');
- document.querySelectorAll('.nav-link').forEach(x=>x.removeAttribute('aria-current'));
- el.setAttribute('aria-current','page');
- const titles={dia:'Visão geral',rotinas:'Quadro de rotinas',cal:'Calendário',ajustes:'Ajustes'};
- document.getElementById('viewTitle').textContent=titles[id]||'Minha Rotina';
- if(id==='cal') renderCalendar();
- if(id==='rotinas') renderEditors();
- if(id==='ajustes') fillSettingsForm();
+// ============================================================
+// Conta (Firebase Auth)
+// ============================================================
+const AUTH_MSG = {
+  'auth/invalid-email': 'Confira o endereço de e-mail.',
+  'auth/invalid-credential': 'E-mail ou senha inválidos.',
+  'auth/wrong-password': 'E-mail ou senha inválidos.',
+  'auth/user-not-found': 'E-mail ou senha inválidos.',
+  'auth/missing-password': 'Digite sua senha.',
+  'auth/email-already-in-use': 'Este e-mail já tem conta. Use “Já tenho conta” para entrar.',
+  'auth/weak-password': 'Use pelo menos 8 caracteres, com letras e números.',
+  'auth/password-does-not-meet-requirements': 'A senha não atende aos requisitos. Use letras e números, com pelo menos 8 caracteres.',
+  'auth/too-many-requests': 'Muitas tentativas. Aguarde alguns minutos e tente de novo.',
+  'auth/network-request-failed': 'Sem conexão. Confira sua internet e tente de novo.',
+  'auth/user-disabled': 'Esta conta foi desativada.',
+  'auth/operation-not-allowed': 'O cadastro por e-mail está indisponível no momento.'
+};
+const authMsg = (e, fallback) => AUTH_MSG[e && e.code] || fallback;
+
+function onAuth(u) {
+  if (!u) {
+    stopCloud(); user = null; data = C.emptyData();
+    if (onboardingActive) return;
+    if (deleteIntent) { $('loginLead').textContent = 'Entre na sua conta para excluí-la junto com seus dados.'; showScreen('login'); }
+    else showScreen('welcome');
+    return;
+  }
+  user = u;
+  $('userEmail').textContent = u.email || '';
+  if (onboardingActive) return;            // cadastro em andamento: o fluxo continua sozinho
+  if (!u.emailVerified) { autoVerify(u); return; }
+  startCloud();
 }
-function openDateInCalendar(dateStr){
- show('cal',document.querySelectorAll('.nav-link')[2]);
- openDay(dateStr);
+// Se o e-mail foi confirmado em outra aba/aparelho, atualiza sem exigir clique.
+async function autoVerify(u) {
+  try {
+    await u.reload();
+    if (auth.currentUser && auth.currentUser.uid === u.uid && auth.currentUser.emailVerified) {
+      await auth.currentUser.getIdToken(true);
+      user = auth.currentUser; startCloud(); return;
+    }
+  } catch (e) { /* sem conexão: mostra a tela de confirmação */ }
+  if (user && user.uid === u.uid) showVerify();
+}
+
+async function submitLogin(e) {
+  e.preventDefault();
+  const email = $('loginEmail').value.trim(), password = $('loginPassword').value;
+  if (!email || !password) { setMsg('loginMsg', 'Preencha e-mail e senha.', true); return; }
+  const btn = $('loginSubmit'); btn.disabled = true; setMsg('loginMsg', 'Entrando…');
+  try { await auth.signInWithEmailAndPassword(email, password); setMsg('loginMsg', ''); $('loginPassword').value = ''; }
+  catch (err) { setMsg('loginMsg', authMsg(err, 'Não foi possível entrar. Tente de novo.'), true); }
+  finally { btn.disabled = false; }
+}
+async function resetPassword() {
+  const email = $('loginEmail').value.trim();
+  if (!email) { setMsg('loginMsg', 'Digite seu e-mail acima para receber o link.', true); $('loginEmail').focus(); return; }
+  try {
+    await auth.sendPasswordResetEmail(email, { url: APP_URL, handleCodeInApp: false });
+    setMsg('loginMsg', 'Se houver uma conta com esse e-mail, enviamos um link para criar uma nova senha.');
+  } catch (err) {
+    if (err && err.code === 'auth/invalid-email') setMsg('loginMsg', AUTH_MSG['auth/invalid-email'], true);
+    else if (err && err.code === 'auth/too-many-requests') setMsg('loginMsg', AUTH_MSG['auth/too-many-requests'], true);
+    else setMsg('loginMsg', 'Se houver uma conta com esse e-mail, enviamos um link para criar uma nova senha.');
+  }
+}
+function passwordProblem(pw) {
+  if (pw.length < 8) return 'Use pelo menos 8 caracteres.';
+  if (!/[A-Za-zÀ-ÿ]/.test(pw) || !/\d/.test(pw)) return 'Misture letras e números na senha.';
+  return '';
+}
+async function submitSignup(e) {
+  e.preventDefault();
+  const name = C.cleanText($('signupName').value, C.LIMITS.name);
+  if (!name) { setMsg('signupMsg', 'Como podemos te chamar?', true); $('signupName').focus(); return; }
+  onb = { name, mode: 'escala', preset: '24x72', work: 1, rest: 3, anchor: today(), showOther: false };
+  if (mode === 'local') { onboardingActive = true; goOnbMode(); return; }
+  const email = $('signupEmail').value.trim(), password = $('signupPassword').value;
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setMsg('signupMsg', 'Confira o endereço de e-mail.', true); $('signupEmail').focus(); return; }
+  const pwErr = passwordProblem(password);
+  if (pwErr) { setMsg('signupMsg', pwErr, true); $('signupPassword').focus(); return; }
+  const btn = $('signupSubmit'); btn.disabled = true; setMsg('signupMsg', 'Criando sua conta…');
+  onboardingActive = true;
+  try {
+    const cred = await auth.createUserWithEmailAndPassword(email, password);
+    user = cred.user;
+    $('signupPassword').value = '';
+    try { await cred.user.updateProfile({ displayName: name }); } catch (err) { /* opcional */ }
+    try { await cred.user.sendEmailVerification({ url: APP_URL, handleCodeInApp: false }); } catch (err) { /* reenviável depois */ }
+    setMsg('signupMsg', '');
+    goOnbMode();
+  } catch (err) {
+    onboardingActive = false;
+    setMsg('signupMsg', authMsg(err, 'Não foi possível criar a conta. Tente de novo.'), true);
+  } finally { btn.disabled = false; }
+}
+function showVerify() {
+  $('verifyText').textContent = `Enviamos um link para ${user && user.email ? user.email : 'o seu e-mail'}. Assim que confirmar, seu dia aparece aqui.`;
+  setMsg('verifyMsg', '');
+  showScreen('verify');
+}
+async function verifyCheck() {
+  if (!user) return;
+  try {
+    await user.reload();
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      await auth.currentUser.getIdToken(true); // token novo com email_verified para as regras do Firestore
+      user = auth.currentUser; startCloud();
+    } else setMsg('verifyMsg', 'Ainda não encontramos a confirmação. Abra o link do e-mail e tente de novo.', true);
+  } catch (e) { setMsg('verifyMsg', 'Não foi possível conferir agora. Tente em instantes.', true); }
+}
+async function verifyResend() {
+  if (!user) return;
+  try { await user.sendEmailVerification({ url: APP_URL, handleCodeInApp: false }); setMsg('verifyMsg', 'Enviamos outro link.'); }
+  catch (e) { setMsg('verifyMsg', authMsg(e, 'Não foi possível enviar agora. Tente de novo.'), true); }
+}
+function isSynced() {
+  if (mode !== 'cloud' || !user) return true;
+  if (writePending) return false;
+  return store.get(K.base(user.uid)) === C.hash(C.canonical(data));
+}
+function signOut(force) {
+  if (mode !== 'cloud' || !auth) return;
+  if (!force && cloudReady && !isSynced()) {
+    openSheet({
+      eyebrow: 'SAIR DA CONTA', title: 'Ainda sincronizando.',
+      html: `<p class="muted">Algumas alterações ainda não chegaram à nuvem. Se sair agora, elas ficam só neste aparelho até você entrar de novo.</p><div class="sheet-actions"><button class="btn btn-night" data-sheet="out">Sair mesmo assim</button><button class="btn btn-sand" data-sheet="close">Continuar aqui</button></div>`,
+      on: { out: () => { closeSheet(); signOut(true); } }
+    });
+    return;
+  }
+  // em aparelhos compartilhados, não deixamos a cópia local de quem saiu
+  if (user && isSynced()) { store.del(K.data(user.uid)); store.del(K.base(user.uid)); }
+  onboardingActive = false;
+  auth.signOut();
+}
+
+// ============================================================
+// Sincronização (Firestore)
+// ============================================================
+function docRef(uid) { return db.collection('users').doc(uid).collection('appData').doc('main'); }
+function stopCloud() {
+  if (unsub) { unsub(); unsub = null; }
+  clearTimeout(writeTimer); writePending = false; cloudReady = false; pendingChoice = null;
+}
+function startCloud() {
+  stopCloud();
+  const uid = user.uid;
+  unsub = docRef(uid).onSnapshot({ includeMetadataChanges: false }, snap => onSnap(uid, snap), err => onSnapError(uid, err));
+}
+function readLocalFor(uid) {
+  const raw = store.get(K.data(uid)) || store.get(K.legacyUser(uid)) || store.get(K.pending(uid));
+  return raw ? C.sanitizeData(raw) : null;
+}
+const hashOf = d => C.hash(C.canonical(d));
+
+function onSnap(uid, snap) {
+  if (!user || user.uid !== uid || pendingChoice) return;
+  const fromCache = !!(snap.metadata && snap.metadata.fromCache);
+  if (snap.exists) {
+    const cloud = C.sanitizeData(snap.data());
+    const cloudHash = hashOf(cloud);
+    if (cloudReady) {                         // atualização ao vivo (outro aparelho ou eco da nossa escrita)
+      if (cloudHash === hashOf(data)) { if (!snap.metadata.hasPendingWrites) { store.set(K.base(uid), cloudHash); setSync('synced'); } return; }
+      if (writePending || snap.metadata.hasPendingWrites) return;
+      data = cloud; persist(); store.set(K.base(uid), cloudHash); setSync('synced'); renderAll();
+      return;
+    }
+    const local = readLocalFor(uid);
+    const decision = C.resolveSync(local ? hashOf(local) : null, cloudHash, store.get(K.base(uid)));
+    if (decision === 'cloud') { data = cloud; finishLoad(cloudHash, false); }
+    else if (decision === 'push') { data = local; finishLoad(cloudHash, true); }
+    else askChoice(local, cloud, false);
+    return;
+  }
+  if (cloudReady) return;
+  if (fromCache) {                            // sem conexão e sem documento em cache
+    const local = readLocalFor(uid);
+    if (local) { data = local; finishLoad(null, false); setSync('offline'); }
+    else showMessage('Sem conexão.', 'Precisamos de internet para carregar sua conta pela primeira vez neste aparelho. Confira sua conexão e tente de novo.');
+    return;
+  }
+  // Conta sem documento na nuvem
+  const pending = store.get(K.pending(uid));
+  if (pending) { data = C.sanitizeData(pending); finishLoad(null, true); return; }
+  const local = readLocalFor(uid);
+  if (local) { askChoice(local, null, false); return; }
+  const legacy = store.get(K.legacyHandled) ? null : readLegacy();
+  if (legacy) { askChoice(C.sanitizeData(legacy), null, true); return; }
+  // conta nova (ou cadastro interrompido): segue para os passos 2 e 3
+  onb = { name: C.cleanText(user.displayName || '', C.LIMITS.name), mode: 'escala', preset: '24x72', work: 1, rest: 3, anchor: today(), showOther: false };
+  onboardingActive = true;
+  goOnbMode();
+}
+function onSnapError(uid, err) {
+  if (!user || user.uid !== uid) return;
+  const local = readLocalFor(uid);
+  if (cloudReady) { setSync('error'); return; }
+  if (local) { data = local; finishLoad(null, false); setSync('error'); return; }
+  const denied = err && err.code === 'permission-denied';
+  showMessage(denied ? 'Acesso não liberado.' : 'Não foi possível conectar.',
+    denied ? 'Confirme seu e-mail e entre de novo. Se o problema continuar, fale com a gente.' : 'Confira sua conexão e tente de novo. Seus dados continuam guardados.');
+}
+function finishLoad(syncedHash, push) {
+  const uid = user.uid;
+  C.pruneHistory(data, today());
+  cloudReady = true;
+  persist();
+  store.del(K.pending(uid)); store.del(K.legacyUser(uid));
+  if (syncedHash) store.set(K.base(uid), syncedHash);
+  const changed = hashOf(data) !== syncedHash;
+  setSync(changed ? 'saving' : 'synced');
+  if (push || (syncedHash && changed)) scheduleWrite(0);
+  showScreen('app');
+  maybeDeleteIntent();
+}
+function askChoice(local, cloud, legacy) {
+  pendingChoice = { local, cloud, legacy };
+  const who = user && user.email ? user.email : 'sua conta';
+  $('dataChoiceTitle').textContent = cloud ? 'Qual cópia manter?' : 'Há dados neste aparelho.';
+  $('dataChoiceText').textContent = cloud
+    ? `A cópia deste aparelho e a da nuvem de ${who} mudaram separadamente. Escolha qual manter; a outra será substituída.`
+    : legacy
+      ? `Encontramos dados de uma versão anterior neste navegador. Eles só vão para ${who} se você escolher.`
+      : `Encontramos uma cópia desta conta guardada só neste aparelho. Quer enviá-la para ${who}?`;
+  $('choiceCloud').hidden = !cloud;
+  $('choiceDevice').hidden = !local;
+  $('choiceEmpty').hidden = !!cloud;
+  $('choiceRetry').hidden = true;
+  showScreen('dataChoice');
+}
+function resolveChoice(kind) {
+  const p = pendingChoice; if (!p || !user) return;
+  pendingChoice = null;
+  if (p.legacy) store.set(K.legacyHandled, true);
+  if (kind === 'cloud') { data = p.cloud; finishLoad(hashOf(p.cloud), false); }
+  else if (kind === 'device') { data = p.local; finishLoad(p.cloud ? hashOf(p.cloud) : null, true); }
+  else {
+    store.del(K.data(user.uid)); store.del(K.legacyUser(user.uid));
+    onb = { name: C.cleanText(user.displayName || '', C.LIMITS.name), mode: 'escala', preset: '24x72', work: 1, rest: 3, anchor: today(), showOther: false };
+    onboardingActive = true; goOnbMode();
+  }
+}
+function persist() {
+  const key = mode === 'local' ? K.local : (user ? K.data(user.uid) : null);
+  if (!key) return false;
+  data.version = C.DATA_VERSION;
+  const ok = store.set(key, JSON.stringify(data));
+  if (!ok) toast('Não foi possível salvar neste aparelho. Exporte um backup em Ajustes.');
+  return ok;
+}
+function save() {
+  persist();
+  if (mode === 'cloud' && cloudReady && user) scheduleWrite(500);
+  else setSync('local');
+}
+function scheduleWrite(delay) {
+  writePending = true; setSync(navigator.onLine ? 'saving' : 'offline');
+  clearTimeout(writeTimer);
+  writeTimer = setTimeout(writeCloud, delay);
+}
+async function writeCloud() {
+  if (!user || !cloudReady) return;
+  const uid = user.uid;
+  const payload = JSON.parse(JSON.stringify(data));
+  const h = hashOf(payload);
+  try {
+    await docRef(uid).set(payload);
+    if (!user || user.uid !== uid) return;
+    store.set(K.base(uid), h);
+    if (hashOf(data) === h) { writePending = false; setSync('synced'); }
+  } catch (e) {
+    writePending = false;
+    setSync(e && e.code === 'permission-denied' ? 'denied' : 'error');
+  }
+}
+function setSync(state) {
+  syncState = state;
+  const text = {
+    local: 'Salvo neste aparelho', idle: 'Salvo neste aparelho', saving: 'Sincronizando…', synced: 'Sincronizado agora',
+    offline: 'Sem conexão · salvo no aparelho', error: 'Não sincronizado · salvo no aparelho', denied: 'Sem permissão para sincronizar'
+  }[mode === 'local' ? 'local' : state] || '';
+  $$('[data-sync-status]').forEach(el => { el.textContent = text; });
+  const detail = $('syncDetail');
+  if (detail) detail.textContent = mode === 'local' ? 'Modo local: seus dados ficam só neste aparelho. Faça backups com frequência.' : text;
+}
+function updateOnline() {
+  const off = !navigator.onLine;
+  $('offlineBanner').hidden = !off;
+  if (mode === 'cloud' && cloudReady) setSync(off ? 'offline' : (writePending ? 'saving' : (isSynced() ? 'synced' : 'error')));
+  if (!off && mode === 'cloud' && cloudReady && !isSynced()) scheduleWrite(300);
+}
+
+// ============================================================
+// Cadastro · passos 2 e 3
+// ============================================================
+function goOnbMode() {
+  $$('[data-name-suffix]').forEach(el => { el.textContent = onb.name ? ', ' + C.firstName(onb.name) : ''; });
+  $$('#modeChoices .choice').forEach(b => b.setAttribute('aria-checked', String(b.dataset.mode === onb.mode)));
+  syncModeButton();
+  showScreen('onbMode');
+}
+function syncModeButton() { $('onbMode').querySelector('[data-action="onb-mode-next"]').textContent = onb.mode === 'escala' ? 'Continuar' : 'Ver meu dia'; }
+function onbModeNext() {
+  if (onb.mode === 'escala') { renderOnbScale(); showScreen('onbScale'); }
+  else finishOnboarding();
+}
+function renderOnbScale(focusKey) {
+  const t = today();
+  const days = Array.from({ length: 7 }, (_, i) => C.addDays(t, i));
+  const preview = C.emptyData();
+  Object.assign(preview.settings, { mode: 'escala', work: onb.work, rest: onb.rest, anchor: onb.anchor });
+  const shifts = C.nextShifts(preview, t, 4);
+  const cycle = onb.work + onb.rest;
+  const segs = Array.from({ length: cycle }, (_, i) => i < onb.work ? 'p' : 'f');
+  const inWeek = days.includes(onb.anchor);
+  $('onbScaleBody').innerHTML = `
+    <p class="label-sm" id="lblPreset">Tipo de escala</p>
+    <div class="pill-row" role="radiogroup" aria-labelledby="lblPreset">
+      ${['24x72', '24x48', '12x36', 'outra'].map(p => `<button type="button" class="pill" role="radio" aria-checked="${onb.preset === p}" data-action="onb-preset" data-value="${p}" data-focus="preset-${p}">${p === 'outra' ? 'Outra' : p}</button>`).join('')}
+    </div>
+    ${onb.preset === 'outra' ? `<div class="field-row">
+      <label class="field"><span>Dias de plantão</span><input type="number" inputmode="numeric" min="1" max="${C.LIMITS.cycleMax}" value="${onb.work}" data-onb="work" data-focus="work"></label>
+      <label class="field"><span>Dias de folga</span><input type="number" inputmode="numeric" min="1" max="${C.LIMITS.cycleMax}" value="${onb.rest}" data-onb="rest" data-focus="rest"></label>
+    </div>` : ''}
+    <p class="label-sm" id="lblAnchor">Quando é o seu próximo plantão?</p>
+    <div class="week-row" role="radiogroup" aria-labelledby="lblAnchor">
+      ${days.map(d => `<button type="button" class="week-day" role="radio" aria-checked="${onb.anchor === d}" aria-label="${C.weekdayLong(d)}, ${C.fmtDM(d)}" data-action="onb-anchor" data-value="${d}" data-focus="day-${d}"><small>${C.weekdayShort(d)}</small><b>${Number(d.slice(8))}</b></button>`).join('')}
+    </div>
+    ${onb.showOther || !inWeek ? `<label class="field other-date"><span>Outra data</span><input type="date" value="${esc(onb.anchor)}" data-onb="anchor" data-focus="anchor"></label>` : `<button type="button" class="text-btn" data-action="onb-other">Escolher outra data</button>`}
+    <div class="cycle-card">
+      <p class="eyebrow">SEU CICLO DE ${cycle} DIAS</p>
+      <div class="segs" aria-hidden="true">${segs.map(s => `<i class="${s}"></i>`).join('')}</div>
+      <div class="seg-labels" aria-hidden="true">${segs.map((s, i) => `<span>${i === 0 ? 'Plantão' : i === onb.work ? 'Folga' : ''}</span>`).join('')}</div>
+      <p>${shifts.length ? `Próximos plantões: <strong>${C.joinPt(shifts.map(C.fmtDM))}</strong>.` : 'Escolha a data do próximo plantão.'}</p>
+    </div>`;
+  if (focusKey) { const el = $('onbScaleBody').querySelector(`[data-focus="${focusKey}"]`); if (el) el.focus(); }
+}
+function finishOnboarding() {
+  const d = C.freshData(onb.name, onb.mode);
+  if (onb.mode === 'escala') {
+    Object.assign(d.settings, { preset: onb.preset === 'outra' ? C.presetFor(onb.work, onb.rest) : onb.preset, work: onb.work, rest: onb.rest, anchor: C.isDateStr(onb.anchor) ? onb.anchor : today() });
+  }
+  data = C.sanitizeData(d);
+  tplTab = null;
+  onboardingActive = false;
+  if (mode === 'local') { persist(); showScreen('app'); setSync('local'); toast('Tudo pronto. Seus dados ficam neste aparelho.'); return; }
+  if (!user) { showScreen('welcome'); return; }
+  if (unsub) { finishLoad(null, true); toast('Tudo pronto. Bom dia de trabalho.'); return; } // já conectado à nuvem
+  store.set(K.pending(user.uid), JSON.stringify(data));
+  if (user.emailVerified) startCloud(); else showVerify();
+}
+
+// ============================================================
+// Navegação no app
+// ============================================================
+const VIEW_TITLES = { hoje: 'Hoje', rotinas: 'Rotinas', calendario: 'Calendário', ajustes: 'Ajustes', excluir: 'Excluir conta', privacidade: 'Privacidade e ajuda' };
+function navigate(view, opts = {}) {
+  if (!VIEW_TITLES[view]) return;
+  currentView = view;
+  $$('[data-view]').forEach(v => { v.hidden = v.dataset.view !== view; });
+  const navKey = view === 'excluir' || view === 'privacidade' ? 'ajustes' : view;
+  $$('[data-nav]').forEach(b => {
+    if (b.closest('.side-nav') || b.closest('.tabbar')) {
+      if (b.dataset.nav === navKey) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    }
+  });
+  document.title = `${VIEW_TITLES[view]} · Revezo`;
+  renderView(view);
+  if (!opts.keepScroll) window.scrollTo(0, 0);
+  if (opts.focus !== false) { const h = $('view-' + view).querySelector('h1'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
+}
+function maybeDeleteIntent() {
+  if (!deleteIntent) return;
+  deleteIntent = false;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
+  navigate('excluir');
+}
+function renderAll() { renderUser(); navigate(currentView, { focus: false, keepScroll: true }); }
+function renderView(v) {
+  renderUser();
+  if (v === 'hoje') renderHoje();
+  else if (v === 'rotinas') renderRotinas();
+  else if (v === 'calendario') renderCalendar();
+  else if (v === 'ajustes') renderAjustes();
+  else if (v === 'excluir') resetDeleteForm();
+  else if (v === 'privacidade') renderPrivacy();
+}
+function renderUser() {
+  const name = userName();
+  const initial = (C.firstName(name) || (user && user.email) || 'R').charAt(0).toUpperCase();
+  $$('[data-avatar]').forEach(el => { el.textContent = initial; });
+  $$('[data-user-name]').forEach(el => { el.textContent = name || 'Você'; });
+  $('userEmail').textContent = mode === 'local' ? 'Dados só neste aparelho' : (user && user.email) || '';
+  $('deleteRowLabel').textContent = mode === 'local' ? 'Apagar meus dados' : 'Excluir minha conta';
+  setSync(mode === 'local' ? 'local' : syncState);
 }
 
 // ---------- HOJE ----------
-function renderHoje(){
- const t=todayStr();
- const type=dayType(t);
- const ferias=isFerias(t);
- document.getElementById('hojeData').textContent=`Hoje — ${weekdayName(t)}, ${fmtBR(t)}`;
- document.getElementById('todayLongDate').textContent=new Date(t+'T00:00:00').toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).toUpperCase();
- const tb=document.getElementById('hojeTipo');
- tb.className='typeBadge '+(type||'unassigned');
- tb.textContent=(type==='plantao'?`🚑 Dia de plantão${settings.turno?' — '+settings.turno:''}`:type==='folga'?'🏡 Dia de folga':'Sem escala')+(ferias?' · Férias':'');
- document.getElementById('defineTodayButton').hidden=!!type;
+function heroSubtitle(t, type) {
+  const s = data.settings;
+  const vac = s.vacations.find(v => t >= v.start && t <= v.end);
+  if (data.overrides[t]) return 'Definido manualmente para hoje';
+  if (vac) return `Férias até ${C.fmtDM(vac.end)}`;
+  if (type === 'plantao') {
+    const tomorrow = C.dayType(data, C.addDays(t, 1));
+    return `Escala ${esc(C.scaleLabel(s))} · ${tomorrow === 'plantao' ? 'plantão continua amanhã' : 'folga a partir de amanhã'}`;
+  }
+  if (type === 'folga') {
+    const next = C.nextShifts(data, C.addDays(t, 1), 1)[0];
+    if (!next) return 'Sem plantões nos próximos dias';
+    if (next === C.addDays(t, 1)) return 'Próximo plantão amanhã';
+    const wd = C.weekdayLong(next);
+    return `Próximo plantão ${wd === 'sábado' || wd === 'domingo' ? 'no' : 'na'} ${wd}, ${C.fmtDM(next)}`;
+  }
+  if (s.mode === 'escala') return 'Defina sua escala para ver plantões e folgas';
+  if (s.mode === 'similar') return 'Uma rotina que se repete todo dia';
+  return 'Monte sua rotina no seu ritmo';
+}
+function renderHoje() {
+  const t = today(), now = new Date(), s = data.settings;
+  const type = C.dayType(data, t);
+  const name = C.firstName(userName());
+  $('todayEyebrow').textContent = `${C.weekdayShort(t).toUpperCase()} · ${t.slice(8)} ${C.MONTHS[now.getMonth()].slice(0, 3).toUpperCase()}`;
+  $('greeting').textContent = `${C.greeting(now.getHours())}${name ? ', ' + name : ''}.`;
 
- const ob=document.getElementById('onboarding');
- ob.innerHTML = isConfigured() ? '' : `<div class="notice"><span>Sem escala recorrente: defina os dias manualmente no calendário ou configure seu ciclo.</span><button class="small" onclick="show('ajustes',document.querySelectorAll('.nav-link')[3])">Configurar escala</button></div>`;
+  // cartão principal
+  const vac = C.isVacation(s, t) && !data.overrides[t];
+  const info = C.cycleInfo(s, t);
+  const showCycle = info && !data.overrides[t] && !vac && info.cycle <= 10;
+  const hero = $('heroCard');
+  hero.className = 'hero ' + type;
+  let segs = '';
+  if (showCycle) {
+    segs = `<div class="segs" aria-hidden="true">${info.pattern.map((p, i) => `<i class="${i < info.index ? 'past' : i === info.index ? 'now' : ''}"></i>`).join('')}</div>
+      <div class="seg-labels" aria-hidden="true">${info.pattern.map(p => `<span>${p === 'plantao' ? 'P' : 'F'}</span>`).join('')}</div>`;
+  }
+  let action = '';
+  if (s.mode === 'escala' && !s.anchor) action = '<div class="hero-actions"><button type="button" class="text-btn" data-action="edit-scale">Definir minha escala</button></div>';
+  else if (!(data.templates[type] || []).length && !(data.dayExtras[t] || []).length) action = '<div class="hero-actions"><button type="button" class="text-btn" data-nav="rotinas">Montar a rotina deste tipo de dia</button></div>';
+  hero.innerHTML = `<div class="hero-top"><span class="eyebrow">HOJE</span>${showCycle ? `<span class="mono">Dia ${info.index + 1} de ${info.cycle}</span>` : ''}</div>
+    <h2 class="hero-type">${vac ? 'Férias' : TYPE_NAME[type]}</h2>
+    <p class="hero-sub">${heroSubtitle(t, type)}</p>${segs}${action}`;
 
- const baseTasks=(templates[type||'folga']||[]).map(tk=>({...tk,extra:false}));
- const extraTasks=(dayExtras[t]||[]).map(tk=>({...tk,extra:true}));
- const tasks=[...baseTasks,...extraTasks].sort((a,b)=>{
-   const ta=getCheckState(t,a.id).time||a.time||'', tb=getCheckState(t,b.id).time||b.time||'';
-   return ta.localeCompare(tb);
- });
- if(!checks[t]) checks[t]={};
- const columns=[{key:'todo',title:'A fazer',hint:'Na fila'},{key:'doing',title:'Em andamento',hint:'Em foco'},{key:'done',title:'Concluído',hint:'Feito por hoje'}];
- document.getElementById('routine').innerHTML=columns.map(column=>{
-  const items=tasks.filter(task=>getCheckState(t,task.id).status===column.key);
-  return `<section class="kanban-column ${column.key}-column" ondragover="allowTaskDrop(event)" ondragleave="clearDropState(event)" ondrop="dropTask(event,'${column.key}')"><div class="column-header"><div><span class="column-indicator"></span><h3>${column.title}</h3><span class="column-count">${items.length}</span></div><small>${column.hint}</small></div><div class="task-list">${items.map(task=>renderTaskCard(task,t,column.key)).join('')||`<div class="empty-column">${column.key==='done'?'As tarefas concluídas aparecem aqui.':'Nenhuma tarefa nesta etapa.'}</div>`}</div></section>`;
- }).join('');
- updateProgress(t,tasks);
+  // quadro
+  const tasks = C.tasksForDay(data, t);
+  const cols = ['todo', 'doing', 'done'];
+  const empty = {
+    todo: tasks.length ? 'Tudo encaminhado.' : 'Nada por aqui ainda. Toque em + Tarefa.',
+    doing: 'Arraste um cartão para cá',
+    done: 'Concluídos ficam aqui'
+  };
+  $('board').innerHTML = cols.map(st => {
+    const items = tasks.filter(x => x.status === st);
+    return `<section class="col" data-status="${st}" aria-label="${STATUS_NAME[st]}, ${items.length}">
+      <div class="col-head">${STATUS_NAME[st]}<span>${items.length}</span></div>
+      <div class="col-list">${items.map(x => taskCard(x, t, st)).join('') || `<div class="empty-col">${empty[st]}</div>`}</div>
+    </section>`;
+  }).join('');
+  const p = C.progress(tasks);
+  const ptxt = `${p.done} de ${p.total} feitas`;
+  $('progressText').textContent = ptxt; $('progressTextDesk').textContent = ptxt;
+  $('progressBarDesk').style.width = p.pct + '%';
 
- // próximos dias
- let strip='';
- for(let i=0;i<5;i++){
-  const d=new Date(); d.setDate(d.getDate()+i);
-  const ds=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-  const ty=dayType(ds),label=ty==='plantao'?'Plantão':ty==='folga'?'Folga':'Sem escala';
-  strip+=`<div class="chip ${ty||'unassigned'}"><button type="button" class="chip-open" aria-label="Abrir ${weekdayName(ds)} ${ds.slice(8,10)}/${ds.slice(5,7)} no calendário" onclick="openDateInCalendar('${ds}')"><span>${i===0?'Hoje':weekdayName(ds)}</span><span class="d">${ds.slice(8,10)}/${ds.slice(5,7)}</span></button><label class="sr-only" for="scale-${ds}">Escala de ${weekdayName(ds)} ${ds.slice(8,10)}/${ds.slice(5,7)}</label><select id="scale-${ds}" aria-label="Escala de ${weekdayName(ds)} ${ds.slice(8,10)}/${ds.slice(5,7)}" onchange="setDayTypeOverride('${ds}',this.value)"><option value="" ${!overrides[ds]?'selected':''}>${settings.anchor?`Escala · ${label}`:'Sem escala'}</option><option value="plantao" ${overrides[ds]==='plantao'?'selected':''}>Plantão</option><option value="folga" ${overrides[ds]==='folga'?'selected':''}>Folga</option></select></div>`;
- }
- document.getElementById('strip').innerHTML=strip;
+  // próximos dias
+  const rows = [1, 2, 3, 4].map(i => {
+    const d = C.addDays(t, i), ty = C.dayType(data, d), v = C.isVacation(s, d) && !data.overrides[d];
+    const tag = v ? '<span class="tag ferias">Férias</span>' : ty === 'plantao' ? '<span class="tag plantao">Plantão</span>' : `<span class="tag">${TYPE_NAME[ty]}</span>`;
+    return `<button type="button" class="nd-row ${ty === 'plantao' ? 'is-plantao' : ''}" data-action="open-date" data-date="${d}"><span class="nd-day">${C.weekdayShort(d)}, ${Number(d.slice(8))}</span>${tag}</button>`;
+  }).join('');
+  $('nextDays').innerHTML = `<p class="eyebrow" id="nextDaysTitle">PRÓXIMOS DIAS</p>${rows}`;
 }
-function renderTaskCard(task,date,status){
- const state=getCheckState(date,task.id);
- const shortId=String(task.id).slice(-4).toUpperCase();
- const category=dayType(date)==='plantao'?'Plantão':dayType(date)==='folga'?'Folga':'Rotina base';
- return `<article class="task-card ${status==='done'?'completed':''}" draggable="true" ondragstart="dragTask(event,'${date}','${task.id}')" ondragend="this.classList.remove('dragging')"><div class="task-card-head"><span class="task-id">${task.extra?'PESSOAL':'ROT'}-${shortId}</span><div class="task-card-tools"><select class="task-status-select stage-${status}" data-date="${escapeAttr(date)}" data-task-id="${escapeAttr(task.id)}" aria-label="Etapa da tarefa ${escapeAttr(task.title)}" title="Alterar etapa"><option value="todo" ${status==='todo'?'selected':''}>A fazer</option><option value="doing" ${status==='doing'?'selected':''}>Em andamento</option><option value="done" ${status==='done'?'selected':''}>Concluída</option></select><span class="drag-handle" aria-hidden="true">⠿</span></div></div><h4>${escapeHTML(task.title)}</h4>${task.detail?`<p class="task-description">${escapeHTML(task.detail)}</p>`:''}<div class="task-card-foot"><label class="task-time"><span>HORÁRIO</span><input type="time" value="${state.time||task.time}" onchange="setCheckTime('${date}','${task.id}',this.value)" aria-label="Horário de ${escapeAttr(task.title)}"></label>${task.extra?`<button class="remove-task" aria-label="Remover ${escapeAttr(task.title)}" onclick="removeExtraTask('${date}','${task.id}')">×</button>`:`<span class="task-category">${category}</span>`}</div></article>`;
+function taskCard(x, date, st) {
+  const label = `${x.title}${x.time ? ', ' + x.time : ''}. ${STATUS_NAME[st]}. Toque para mover.`;
+  return `<button type="button" class="card-task ${st}${x.extra ? ' extra' : ''}" data-task="${esc(x.id)}" data-date="${date}" aria-label="${esc(label)}">
+    ${x.time ? `<span class="t-time">${esc(x.time)}</span>` : ''}<span class="t-title">${esc(x.title)}</span>${x.detail ? `<span class="t-detail">${esc(x.detail)}</span>` : ''}<i class="t-mark" aria-hidden="true"></i></button>`;
 }
-function bindTaskStatusControls(){
- const board=document.getElementById('routine');
- if(!board||board.dataset.statusControlsBound)return;
- board.dataset.statusControlsBound='true';
- board.addEventListener('change',event=>{
-  const control=event.target.closest('.task-status-select');
-  if(!control||!board.contains(control))return;
-  const {date,taskId}=control.dataset;
-  setTaskStatus(date,taskId,control.value);
-  [...board.querySelectorAll('.task-status-select')].find(item=>item.dataset.date===date&&item.dataset.taskId===taskId)?.focus();
- });
+function findTask(date, id) { return C.tasksForDay(data, date).find(x => x.id === id); }
+function moveTask(date, id, status, announce) {
+  if (!C.setStatus(data, date, id, status)) return;
+  save(); renderHoje();
+  if (announce) toast(`Movido para ${STATUS_NAME[status]}.`);
 }
-function updateProgress(date,tasks){
- const states=tasks.map(t=>getCheckState(date,t.id).status);
- const n=states.filter(status=>status==='done').length;
- const doing=states.filter(status=>status==='doing').length;
- const todo=states.filter(status=>status==='todo').length;
- const p=tasks.length? Math.round(n/tasks.length*100):0;
- document.getElementById('pct').textContent=p+'%';
- document.getElementById('bar').style.width=p+'%';
- document.getElementById('doneCount').textContent=n;
- document.getElementById('doingCount').textContent=doing;
- document.getElementById('todoCount').textContent=todo;
- document.getElementById('totalCount').textContent=tasks.length;
+function openMoveSheet(date, id) {
+  const task = findTask(date, id); if (!task) return;
+  const opt = st => `<button type="button" class="opt" data-sheet="move" data-status="${st}" ${task.status === st ? 'aria-current="true"' : ''}><span>${STATUS_NAME[st]}${task.status === st ? '<small>Onde está agora</small>' : ''}</span></button>`;
+  openSheet({
+    eyebrow: 'MOVER CARTÃO', title: task.title,
+    html: `<div class="opt-list">${opt('todo')}${opt('doing')}${opt('done')}
+      <button type="button" class="opt" data-sheet="postpone"><span>Adiar para amanhã</span></button>
+      ${task.extra ? '<button type="button" class="opt" data-sheet="edit"><span>Editar tarefa</span></button><button type="button" class="opt danger" data-sheet="delete"><span>Excluir tarefa</span></button>' : ''}
+      </div><div class="sheet-actions"><button type="button" class="btn btn-sand" data-sheet="close">Cancelar</button></div>`,
+    on: {
+      move: el => { closeSheet(); if (el.dataset.status !== task.status) moveTask(date, id, el.dataset.status, true); },
+      postpone: () => { closeSheet(); const moved = C.postpone(data, date, id); if (moved) { save(); renderHoje(); toast('Adiada para amanhã.'); } },
+      edit: () => openTaskForm({ title: 'Editar tarefa', task, onSave: v => { const list = data.dayExtras[date] || []; const it = list.find(z => z.id === id); if (it) Object.assign(it, v); save(); renderHoje(); } }),
+      delete: () => {
+        closeSheet();
+        const list = data.dayExtras[date] || []; const idx = list.findIndex(z => z.id === id); if (idx < 0) return;
+        const [removed] = list.splice(idx, 1); if (!list.length) delete data.dayExtras[date];
+        save(); renderHoje();
+        toast('Tarefa excluída.', 'Desfazer', () => { (data.dayExtras[date] || (data.dayExtras[date] = [])).splice(idx, 0, removed); save(); renderHoje(); });
+      }
+    }
+  });
+}
+function addExtra() {
+  const t = today();
+  openTaskForm({
+    eyebrow: 'SÓ PARA HOJE', title: 'Nova tarefa',
+    onSave: v => {
+      const list = data.dayExtras[t] || (data.dayExtras[t] = []);
+      if (list.length >= C.LIMITS.extrasPerDay) { toast('Limite de tarefas avulsas para hoje atingido.'); return; }
+      list.push({ id: C.newId('x'), ...v }); save(); renderHoje();
+    }
+  });
 }
 
-// ---------- ROTINAS (edição) ----------
-function renderEditors(){
- renderEditorList('plantao');
- renderEditorList('folga');
- renderActivitySuggestions('plantao');
- renderActivitySuggestions('folga');
+// ---------- Arrastar cartões (mouse e toque) ----------
+const drag = { s: null, suppressClick: false };
+function onBoardPointerDown(e) {
+  const card = e.target.closest('.card-task');
+  if (!card || e.button !== 0 || !e.isPrimary) return;
+  drag.s = { card, id: card.dataset.task, date: card.dataset.date, from: card.closest('.col').dataset.status, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, pid: e.pointerId, touch: e.pointerType !== 'mouse', active: false, timer: null, target: null };
+  if (drag.s.touch) drag.s.timer = setTimeout(() => { if (drag.s && !drag.s.active) startDrag(); }, 260);
 }
-function renderActivitySuggestions(type){
- const el=document.getElementById(type==='plantao'?'suggestPlantao':'suggestFolga');
- if(!el)return;
- el.innerHTML=activitySuggestions.map(group=>`<section class="suggestion-group"><h3>${escapeHTML(group.group)}</h3><div>${group.items.map(item=>{
-  const index=flatActivitySuggestions.findIndex(suggestion=>suggestion[0]===item[0]);
-  return `<button type="button" class="suggestion-button" onclick="addSuggestedTask('${type}',${index})"><span>${escapeHTML(item[0])}</span><small>${escapeHTML(item[1])}</small></button>`;
- }).join('')}</div></section>`).join('');
+function onPointerMove(e) {
+  const s = drag.s; if (!s || e.pointerId !== s.pid) return;
+  s.x = e.clientX; s.y = e.clientY;
+  if (!s.active) {
+    const dist = Math.hypot(s.x - s.x0, s.y - s.y0);
+    if (s.touch) { if (dist > 10) { clearTimeout(s.timer); drag.s = null; } return; } // é rolagem
+    if (dist < 6) return;
+    startDrag();
+  }
+  e.preventDefault();
+  positionGhost(); updateDropTarget();
+  const edge = 70;
+  if (s.y < edge) window.scrollBy(0, -12); else if (s.y > window.innerHeight - edge) window.scrollBy(0, 12);
 }
-function renderEditorList(type){
- const el=document.getElementById(type==='plantao'?'editPlantao':'editFolga');
- const list=[...templates[type]].sort((a,b)=>a.time.localeCompare(b.time));
- el.innerHTML=list.map(task=>`
-  <div class="editRow">
-   <input type="time" value="${task.time}" onchange="updateTask('${type}','${task.id}','time',this.value)">
-   <input type="text" value="${escapeAttr(task.title)}" onchange="updateTask('${type}','${task.id}','title',this.value)">
-   <input type="text" value="${escapeAttr(task.detail||'')}" onchange="updateTask('${type}','${task.id}','detail',this.value)">
-   <button class="danger small" onclick="removeTask('${type}','${task.id}')">✕</button>
-  </div>`).join('') || '<p class="hint">Nenhuma tarefa ainda.</p>';
+function startDrag() {
+  const s = drag.s; if (!s) return;
+  s.active = true;
+  const r = s.card.getBoundingClientRect();
+  s.dx = s.x0 - r.left; s.dy = s.y0 - r.top;
+  const g = s.card.cloneNode(true);
+  g.removeAttribute('data-task'); g.setAttribute('aria-hidden', 'true'); g.classList.add('drag-ghost');
+  g.style.width = r.width + 'px';
+  document.body.appendChild(g); s.ghost = g;
+  s.card.classList.add('is-dragging'); document.body.classList.add('dragging');
+  if (navigator.vibrate) try { navigator.vibrate(8); } catch (e) { /* ignore */ }
+  positionGhost(); updateDropTarget();
 }
-function escapeHTML(s){ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-function escapeAttr(s){ return escapeHTML(s); }
-function updateTask(type,id,field,value){
- const task=templates[type].find(t=>t.id===id);
- if(task){ task[field]=value; saveAll(); renderHoje(); }
+function positionGhost() { const s = drag.s; if (s && s.ghost) s.ghost.style.transform = `translate(${s.x - s.dx}px, ${s.y - s.dy}px) rotate(-4deg)`; }
+function updateDropTarget() {
+  const s = drag.s; const el = document.elementFromPoint(s.x, s.y);
+  const col = el && el.closest ? el.closest('#board .col') : null;
+  if (col === s.target) return;
+  if (s.target) { s.target.classList.remove('drop-target'); const slot = s.target.querySelector('.drop-slot'); if (slot) slot.remove(); const em = s.target.querySelector('.empty-col'); if (em) em.hidden = false; }
+  s.target = col;
+  if (col && col.dataset.status !== s.from) {
+    col.classList.add('drop-target');
+    const em = col.querySelector('.empty-col'); if (em) em.hidden = true;
+    const slot = document.createElement('div'); slot.className = 'drop-slot'; slot.textContent = 'Solte aqui';
+    col.querySelector('.col-list').prepend(slot);
+  }
 }
-function removeTask(type,id){
- templates[type]=templates[type].filter(t=>t.id!==id);
- saveAll(); renderEditorList(type); renderHoje();
+function endDrag(e, cancel) {
+  const s = drag.s; if (!s || (e && e.pointerId !== s.pid)) return;
+  clearTimeout(s.timer); drag.s = null;
+  if (!s.active) return;
+  drag.suppressClick = true; setTimeout(() => { drag.suppressClick = false; }, 50);
+  if (s.ghost) s.ghost.remove();
+  document.body.classList.remove('dragging');
+  s.card.classList.remove('is-dragging');
+  const to = !cancel && s.target ? s.target.dataset.status : null;
+  if (to && to !== s.from) moveTask(s.date, s.id, to, false);
+  else renderHoje();
 }
-function addTask(type){
- const prefix=type==='plantao'?'np_':'nf_';
- const time=document.getElementById(prefix+'time').value;
- const title=document.getElementById(prefix+'title').value.trim();
- const detail=document.getElementById(prefix+'detail').value.trim();
- if(!time||!title) return;
- templates[type].push({id:type[0]+Date.now(),time,title,detail});
- document.getElementById(prefix+'time').value='';
- document.getElementById(prefix+'title').value='';
- document.getElementById(prefix+'detail').value='';
- saveAll(); renderEditorList(type); renderHoje();
+
+// ---------- ROTINAS ----------
+function renderRotinas() {
+  const s = data.settings;
+  if (!tplTab) tplTab = s.mode === 'escala' ? 'plantao' : 'comum';
+  const name = C.firstName(userName());
+  $('rotinasTitle').textContent = name ? `Rotinas de ${name}.` : 'Suas rotinas.';
+  $$('#tplTabs [data-tpl]').forEach(b => { const on = b.dataset.tpl === tplTab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
+  const list = [...data.templates[tplTab]].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+  $('tplList').setAttribute('aria-label', `Tarefas do modelo ${TYPE_NAME[tplTab]}`);
+  $('tplList').innerHTML = list.map(x => `<div class="tpl-row">
+      <span class="t-time">${esc(x.time || '—')}</span>
+      <button type="button" class="tpl-main" data-action="tpl-edit" data-id="${esc(x.id)}" aria-label="Editar ${esc(x.title)}"><strong>${esc(x.title)}</strong>${x.detail ? `<small>${esc(x.detail)}</small>` : ''}</button>
+      <button type="button" class="icon-btn" data-action="tpl-del" data-id="${esc(x.id)}" aria-label="Excluir ${esc(x.title)}">${ICON_TRASH}</button>
+    </div>`).join('') || `<div class="empty-state">Nenhuma tarefa no modelo ${TYPE_NAME[tplTab] === 'Dia comum' ? 'de dia comum' : 'de ' + TYPE_NAME[tplTab].toLowerCase()} ainda.</div>`;
+  const have = new Set(data.templates[tplTab].map(x => x.title.toLowerCase()));
+  const sugg = C.SUGGESTIONS.map((sg, i) => ({ sg, i })).filter(({ sg }) => !have.has(sg[0].toLowerCase()));
+  $('suggestions').innerHTML = sugg.map(({ sg, i }) => `<button type="button" data-action="tpl-suggest" data-index="${i}" aria-label="Adicionar ${esc(sg[0])}">${esc(sg[0])}</button>`).join('') || '<p class="hint">Você já usa todas as sugestões.</p>';
 }
-function addSuggestedTask(type,index){
- const suggestion=flatActivitySuggestions[index];
- if(!suggestion||!templates[type])return;
- templates[type].push({id:`${type[0]}${Date.now()}${Math.floor(Math.random()*1000)}`,time:suggestion[2],title:suggestion[0],detail:suggestion[1]});
- saveAll();renderEditorList(type);renderHoje();
- const details=document.getElementById(type==='plantao'?'suggestPlantao':'suggestFolga')?.closest('details');
- if(details)details.open=true;
+function openTaskForm({ eyebrow, title, task, onSave, onDelete }) {
+  openSheet({
+    eyebrow: eyebrow || (task ? 'EDITAR' : 'NOVA TAREFA'), title,
+    html: `<form class="form-stack" data-sheet-form="save" novalidate>
+      <label class="field"><span>Tarefa</span><input name="title" type="text" required maxlength="${C.LIMITS.title}" value="${esc(task ? task.title : '')}" placeholder="Ex.: Preparar a mochila"></label>
+      <div class="field-row">
+        <label class="field"><span>Horário <small class="muted">(opcional)</small></span><input name="time" type="time" value="${esc(task ? task.time || '' : '')}"></label>
+      </div>
+      <label class="field"><span>Detalhe <small class="muted">(opcional)</small></span><input name="detail" type="text" maxlength="${C.LIMITS.detail}" value="${esc(task ? task.detail || '' : '')}" placeholder="O que vale lembrar?"></label>
+      <p class="form-msg" data-msg role="status" aria-live="polite"></p>
+      <div class="sheet-actions two"><button type="button" class="btn btn-sand" data-sheet="close">Cancelar</button><button type="submit" class="btn btn-night">Salvar</button></div>
+      ${onDelete ? '<button type="button" class="text-btn center" data-sheet="delete">Excluir tarefa</button>' : ''}
+    </form>`,
+    focus: 'input[name=title]',
+    on: {
+      save: form => {
+        const v = { title: C.cleanText(form.title.value, C.LIMITS.title), time: C.isTimeStr(form.time.value) ? form.time.value : '', detail: C.cleanText(form.detail.value, C.LIMITS.detail) };
+        if (!v.title) { form.querySelector('[data-msg]').textContent = 'Dê um nome para a tarefa.'; form.title.focus(); return; }
+        closeSheet(); onSave(v);
+      },
+      delete: () => { closeSheet(); onDelete(); }
+    }
+  });
+}
+function tplAdd() {
+  if (data.templates[tplTab].length >= C.LIMITS.tasksPerTemplate) { toast('Limite de tarefas deste modelo atingido.'); return; }
+  openTaskForm({ eyebrow: TYPE_NAME[tplTab].toUpperCase(), title: 'Nova tarefa', onSave: v => { data.templates[tplTab].push({ id: C.newId(tplTab[0]), ...v }); save(); renderRotinas(); } });
+}
+function tplEdit(id) {
+  const task = data.templates[tplTab].find(x => x.id === id); if (!task) return;
+  openTaskForm({ eyebrow: TYPE_NAME[tplTab].toUpperCase(), title: 'Editar tarefa', task, onSave: v => { Object.assign(task, v); save(); renderRotinas(); }, onDelete: () => tplDelete(id) });
+}
+function tplDelete(id) {
+  const type = tplTab, list = data.templates[type], idx = list.findIndex(x => x.id === id); if (idx < 0) return;
+  const [removed] = list.splice(idx, 1); save(); renderRotinas();
+  toast(`“${removed.title}” removida.`, 'Desfazer', () => { data.templates[type].splice(idx, 0, removed); save(); if (currentView === 'rotinas') renderRotinas(); });
+}
+function tplSuggest(i) {
+  const sg = C.SUGGESTIONS[i]; if (!sg) return;
+  if (data.templates[tplTab].length >= C.LIMITS.tasksPerTemplate) { toast('Limite de tarefas deste modelo atingido.'); return; }
+  data.templates[tplTab].push({ id: C.newId(tplTab[0]), time: sg[2], title: sg[0], detail: sg[1] });
+  save(); renderRotinas(); toast(`“${sg[0]}” adicionada em ${TYPE_NAME[tplTab]}.`);
 }
 
 // ---------- CALENDÁRIO ----------
-function changeMonth(delta){
- calMonth+=delta;
- if(calMonth<0){calMonth=11;calYear--;}
- if(calMonth>11){calMonth=0;calYear++;}
- selectedDate=null;
- document.getElementById('dayPanel').style.display='none';
- renderCalendar();
+function renderCalendar() {
+  const t = today();
+  if (!selectedDate) selectedDate = t;
+  const nowY = new Date().getFullYear();
+  $('calTitle').textContent = C.MONTHS[calM] + (calY !== nowY ? ' ' + calY : '');
+  const first = new Date(calY, calM, 1).getDay();
+  const days = new Date(calY, calM + 1, 0).getDate();
+  let html = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((w, i) => `<div class="cal-wd" role="columnheader" aria-label="${C.WEEK_SHORT[i]}">${w}</div>`).join('');
+  for (let i = 0; i < first; i++) html += '<div class="cal-day outside" aria-hidden="true"></div>';
+  for (let d = 1; d <= days; d++) {
+    const ds = `${calY}-${String(calM + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const ty = C.dayType(data, ds), vac = C.isVacation(data.settings, ds);
+    const cls = ['cal-day', ty, ds === t ? 'today' : '', ds === selectedDate ? 'selected' : '', vac ? 'ferias' : '', data.overrides[ds] ? 'override' : ''].join(' ');
+    html += `<button type="button" class="${cls}" data-action="cal-day" data-date="${ds}" aria-pressed="${ds === selectedDate}" aria-label="${C.weekdayLong(ds)}, ${d} de ${C.MONTHS[calM]}: ${TYPE_NAME[ty]}${vac ? ', férias' : ''}${ds === t ? ', hoje' : ''}">${d}</button>`;
+  }
+  $('calGrid').innerHTML = html;
+  renderDayCard();
 }
-function renderCalendar(){
- const box=document.getElementById('calendar');
- box.innerHTML='';
- document.getElementById('calLabel').textContent=new Date(calYear,calMonth,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
- const first=new Date(calYear,calMonth,1).getDay();
- const days=new Date(calYear,calMonth+1,0).getDate();
- const t=todayStr();
- ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].forEach(x=>box.innerHTML+=`<div class="weekday">${x}</div>`);
- for(let i=0;i<first;i++) box.innerHTML+='<div class="day empty"></div>';
- for(let d=1;d<=days;d++){
-  const s=`${calYear}-${String(calMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
-  const ty=dayType(s);
-  let cls='day '+(ty||'unassigned');
-  if(s===t) cls+=' today';
-  if(isFerias(s)) cls+=' ferias';
-  if(overrides[s]) cls+=' override';
-  box.innerHTML+=`<div class="${cls}" onclick="openDay('${s}')"><strong>${d}</strong>${ty==='plantao'?'Plantão':ty==='folga'?'Folga':'Sem escala'}</div>`;
- }
+function renderDayCard() {
+  const d = selectedDate, ty = C.dayType(data, d), tasks = C.tasksForDay(data, d), s = data.settings;
+  const auto = C.autoType(s, d);
+  const followLabel = s.mode === 'escala' && auto ? `Seguir a escala (${TYPE_NAME[auto]})` : `Seguir o padrão (${TYPE_NAME[C.isVacation(s, d) ? (s.mode === 'escala' ? 'folga' : 'comum') : 'comum']})`;
+  const wd = C.weekdayLong(d);
+  $('dayCard').innerHTML = `<div class="day-card-head"><h2>${wd.charAt(0).toUpperCase() + wd.slice(1)}, ${Number(d.slice(8))}</h2><span class="badge ${ty}">${TYPE_NAME[ty]}</span></div>
+    <p class="hint">${tasks.length} ${tasks.length === 1 ? 'tarefa' : 'tarefas'} no dia${C.isVacation(s, d) ? ' · férias' : ''}</p>
+    <label class="field"><span>Definir manualmente</span><select data-action-change="override" data-date="${d}">
+      <option value="">${esc(followLabel)}</option>
+      ${C.DAY_TYPES.map(k => `<option value="${k}" ${data.overrides[d] === k ? 'selected' : ''}>${TYPE_NAME[k]}</option>`).join('')}
+    </select></label>
+    ${tasks.length ? `<ul>${tasks.slice(0, 8).map(x => `<li><span>${esc(x.time || '—')}</span>${esc(x.title)}</li>`).join('')}${tasks.length > 8 ? `<li><span></span>e mais ${tasks.length - 8}</li>` : ''}</ul>` : ''}
+    ${d === today() ? '<button type="button" class="text-btn strong" data-nav="hoje">Abrir o dia de hoje</button>' : ''}`;
 }
-function openDay(dateStr){
- selectedDate=dateStr;
- const panel=document.getElementById('dayPanel');
- panel.style.display='block';
- const ty=dayType(dateStr);
- const auto=autoType(dateStr);
- const isOverride=!!overrides[dateStr];
- const tasks=ty?[...templates[ty]].sort((a,b)=>a.time.localeCompare(b.time)):[];
- const typeName=ty==='plantao'?'Plantão':ty==='folga'?'Folga':'Sem escala';
- const typeHint=overrides[dateStr]?`Definido manualmente como ${typeName}.`:auto?`Calculado pela escala como ${typeName}.`:'Sem escala automática. Escolha plantão ou folga para este dia, ou configure um ciclo em Ajustes.';
- panel.innerHTML=`
-  <div class="dayHeader">
-   <strong>${weekdayName(dateStr)}, ${fmtBR(dateStr)}</strong>
-   <span class="typeBadge ${ty||'unassigned'}">${typeName}</span>
-   ${isFerias(dateStr)?'<span class="typeBadge ferias">Férias</span>':''}
-  </div>
-  <p class="hint">${typeHint}</p>
-  <div class="form">
-   <div class="field"><label class="lbl">Definir manualmente</label>
-    <select onchange="setOverride('${dateStr}',this.value)">
-     <option value="">${isConfigured()?'Usar escala automática':'Sem escala'}</option>
-     <option value="plantao" ${overrides[dateStr]==='plantao'?'selected':''}>${isConfigured()?'Forçar plantão':'Definir como plantão'}</option>
-     <option value="folga" ${overrides[dateStr]==='folga'?'selected':''}>${isConfigured()?'Forçar folga':'Definir como folga'}</option>
-    </select>
-   </div>
-  </div>
-  ${tasks.map(tk=>`<div class="row"><div class="time">${escapeHTML(tk.time)}</div><div><div class="task">${escapeHTML(tk.title)}</div>${tk.detail?`<div class="detail">${escapeHTML(tk.detail)}</div>`:''}</div><div></div></div>`).join('')}
- `;
-}
-function setOverride(dateStr,val){
- if(val) overrides[dateStr]=val; else delete overrides[dateStr];
- saveAll(); renderCalendar(); openDay(dateStr); renderHoje();
-}
-function setDayTypeOverride(dateStr,val){
- if(val)overrides[dateStr]=val;else delete overrides[dateStr];
- saveAll();renderCalendar();renderHoje();
+function openDate(d) {
+  selectedDate = d;
+  const dt = C.parseDate(d); calY = dt.getFullYear(); calM = dt.getMonth();
+  navigate('calendario');
 }
 
 // ---------- AJUSTES ----------
-function fillSettingsForm(){
- document.getElementById('s_turno').value=settings.turno||'';
- document.getElementById('s_work').value=settings.work;
- document.getElementById('s_rest').value=settings.rest;
- document.getElementById('s_anchor').value=settings.anchor||'';
- document.getElementById('s_vacStart').value=settings.vacStart||'';
- document.getElementById('s_vacEnd').value=settings.vacEnd||'';
+function renderAjustes() {
+  const s = data.settings;
+  const vacText = s.vacations.length ? s.vacations.filter(v => v.end >= today()).map(v => `${C.fmtDM(v.start)} a ${C.fmtDM(v.end)}`).slice(0, 2).join(', ') || 'Nenhuma programada' : 'Nenhuma programada';
+  const row = (label, value, action, btn = 'Alterar') => `<div class="set-row"><span>${label}<small>${value}</small></span><button type="button" class="text-btn strong" data-action="${action}">${btn}</button></div>`;
+  $('routineRows').innerHTML = [
+    row('Como são os dias', esc(MODE_NAME[s.mode]), 'edit-mode'),
+    s.mode === 'escala' ? row('Tipo de escala', esc(C.scaleLabel(s)), 'edit-scale') : '',
+    s.mode === 'escala' ? row('Primeiro plantão', s.anchor ? `${cap(C.weekdayLong(s.anchor))}, ${C.fmtDM(s.anchor)}` : 'Não definido', 'edit-anchor') : '',
+    row('Pausas e férias', esc(vacText), 'edit-vacations', 'Adicionar')
+  ].join('');
+  renderUser();
 }
-function applyPreset(w,r){
- document.getElementById('s_work').value=w;
- document.getElementById('s_rest').value=r;
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+function editName() {
+  openSheet({
+    eyebrow: 'PERFIL', title: 'Como podemos te chamar?',
+    html: `<form class="form-stack" data-sheet-form="save" novalidate><label class="field"><span>Nome</span><input name="name" type="text" maxlength="${C.LIMITS.name}" required value="${esc(userName())}" autocomplete="given-name"></label>
+      <div class="sheet-actions two"><button type="button" class="btn btn-sand" data-sheet="close">Cancelar</button><button type="submit" class="btn btn-night">Salvar</button></div></form>`,
+    focus: 'input[name=name]',
+    on: { save: f => { const n = C.cleanText(f.name.value, C.LIMITS.name); if (!n) return; data.settings.name = n; save(); closeSheet(); renderAll(); if (user) user.updateProfile({ displayName: n }).catch(() => {}); } }
+  });
 }
-function saveSettings(){
- settings.turno=document.getElementById('s_turno').value.trim();
- settings.work=parseInt(document.getElementById('s_work').value)||1;
- settings.rest=parseInt(document.getElementById('s_rest').value)||1;
- settings.anchor=document.getElementById('s_anchor').value;
- settings.vacStart=document.getElementById('s_vacStart').value;
- settings.vacEnd=document.getElementById('s_vacEnd').value;
- saveAll();
- renderFeriasBadge();
- renderHoje();
- renderCalendar();
+function editMode() {
+  const s = data.settings;
+  openSheet({
+    eyebrow: 'SUA ROTINA', title: 'Como são os seus dias?',
+    html: `<div class="opt-list">${C.MODES.map(m => `<button type="button" class="opt" data-sheet="pick" data-value="${m}" ${s.mode === m ? 'aria-current="true"' : ''}><span>${MODE_NAME[m]}<small>${{ escala: 'Plantão, turnos ou folgas alternadas', similar: 'Uma rotina que se repete todo dia', unsure: 'Ajustar aos poucos' }[m]}</small></span></button>`).join('')}</div>
+      <div class="sheet-actions"><button type="button" class="btn btn-sand" data-sheet="close">Cancelar</button></div>`,
+    on: {
+      pick: el => {
+        const m = el.dataset.value; closeSheet(); if (m === s.mode) return;
+        s.mode = m; tplTab = null;
+        if (m === 'escala' && !s.anchor) s.anchor = today();
+        if (m !== 'unsure' && !data.templates.comum.length && !data.templates.plantao.length && !data.templates.folga.length) data.templates = C.defaultTemplates();
+        save(); renderAjustes(); toast('Rotina atualizada.');
+      }
+    }
+  });
 }
-function renderFeriasBadge(){
- const el=document.getElementById('feriasBadge');
- el.textContent = (settings.vacStart&&settings.vacEnd) ? `Férias: ${fmtBR(settings.vacStart)} a ${fmtBR(settings.vacEnd)}` : 'Sem férias definidas';
+function editScale() {
+  const s = data.settings; let preset = s.preset, work = s.work, rest = s.rest;
+  const body = () => `<div class="pill-row" role="radiogroup" aria-label="Tipo de escala">${['24x72', '24x48', '12x36', 'outra'].map(p => `<button type="button" class="pill" role="radio" aria-checked="${preset === p}" data-sheet="preset" data-value="${p}">${p === 'outra' ? 'Outra' : p}</button>`).join('')}</div>
+    <form class="form-stack" data-sheet-form="save" novalidate>
+      ${preset === 'outra' ? `<div class="field-row"><label class="field"><span>Dias de plantão</span><input name="work" type="number" inputmode="numeric" min="1" max="${C.LIMITS.cycleMax}" value="${work}"></label><label class="field"><span>Dias de folga</span><input name="rest" type="number" inputmode="numeric" min="1" max="${C.LIMITS.cycleMax}" value="${rest}"></label></div>` : `<p class="hint">${preset === '12x36' ? '12 horas de trabalho e 36 de descanso: um dia de plantão, um de folga.' : `Um dia de plantão e ${C.PRESETS[preset].rest} de folga.`}</p>`}
+      <div class="sheet-actions two"><button type="button" class="btn btn-sand" data-sheet="close">Cancelar</button><button type="submit" class="btn btn-night">Salvar</button></div></form>`;
+  const rerender = () => { $('sheetBody').innerHTML = body(); };
+  openSheet({
+    eyebrow: 'SUA ROTINA', title: 'Tipo de escala', html: body(),
+    on: {
+      preset: el => { preset = el.dataset.value; if (preset !== 'outra') ({ work, rest } = C.PRESETS[preset]); rerender(); const b = $('sheetBody').querySelector(`[data-value="${preset}"]`); if (b) b.focus(); },
+      save: f => {
+        if (preset === 'outra') { work = clamp(f.work.value, work); rest = clamp(f.rest.value, rest); }
+        Object.assign(s, { mode: 'escala', preset: preset === 'outra' ? C.presetFor(work, rest) : preset, work, rest });
+        if (!s.anchor) s.anchor = today();
+        closeSheet(); save(); renderAjustes(); if (currentView !== 'ajustes') renderView(currentView); toast('Escala atualizada.');
+      }
+    }
+  });
+}
+const clamp = (v, fb) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(C.LIMITS.cycleMax, Math.max(1, n)) : fb; };
+function editAnchor() {
+  const s = data.settings;
+  openSheet({
+    eyebrow: 'SUA ROTINA', title: 'Um dia de plantão',
+    html: `<form class="form-stack" data-sheet-form="save" novalidate><p class="hint">Escolha qualquer dia em que você está (ou esteve) de plantão. O calendário segue o ciclo a partir dele.</p>
+      <label class="field"><span>Data</span><input name="anchor" type="date" required value="${esc(s.anchor || today())}"></label>
+      <div class="sheet-actions two"><button type="button" class="btn btn-sand" data-sheet="close">Cancelar</button><button type="submit" class="btn btn-night">Salvar</button></div></form>`,
+    focus: 'input[name=anchor]',
+    on: { save: f => { if (!C.isDateStr(f.anchor.value)) return; s.anchor = f.anchor.value; closeSheet(); save(); renderAjustes(); toast('Escala atualizada.'); } }
+  });
+}
+function editVacations() {
+  const s = data.settings;
+  const body = () => `${s.vacations.length ? `<div class="opt-list">${s.vacations.map((v, i) => `<div class="opt"><span>${C.fmtDM(v.start)}/${v.start.slice(0, 4)} a ${C.fmtDM(v.end)}/${v.end.slice(0, 4)}</span><button type="button" class="icon-btn" data-sheet="remove" data-index="${i}" aria-label="Remover férias de ${C.fmtDM(v.start)} a ${C.fmtDM(v.end)}">${ICON_TRASH}</button></div>`).join('')}</div>` : '<p class="hint">Nenhuma pausa programada. Nos dias de férias, os plantões da escala ficam como folga.</p>'}
+    <form class="form-stack" data-sheet-form="save" novalidate><div class="field-row"><label class="field"><span>Início</span><input name="start" type="date" required></label><label class="field"><span>Fim</span><input name="end" type="date" required></label></div>
+    <p class="form-msg" data-msg role="status" aria-live="polite"></p>
+    <div class="sheet-actions two"><button type="button" class="btn btn-sand" data-sheet="close">Fechar</button><button type="submit" class="btn btn-night">Adicionar</button></div></form>`;
+  openSheet({
+    eyebrow: 'SUA ROTINA', title: 'Pausas e férias', html: body(),
+    on: {
+      remove: el => { s.vacations.splice(Number(el.dataset.index), 1); save(); $('sheetBody').innerHTML = body(); renderAjustes(); },
+      save: f => {
+        const a = f.start.value, b = f.end.value, msg = f.querySelector('[data-msg]');
+        if (!C.isDateStr(a) || !C.isDateStr(b)) { msg.textContent = 'Escolha o início e o fim.'; msg.classList.add('error'); return; }
+        if (s.vacations.length >= 20) { msg.textContent = 'Limite de 20 períodos atingido.'; return; }
+        s.vacations.push(a <= b ? { start: a, end: b } : { start: b, end: a });
+        s.vacations.sort((x, y) => x.start.localeCompare(y.start));
+        save(); $('sheetBody').innerHTML = body(); renderAjustes(); toast('Férias adicionadas.');
+      }
+    }
+  });
 }
 
-// init
-bindTaskStatusControls();
-fillSettingsForm();
-saveAll();
-renderFeriasBadge();
-renderHoje();
-setAuthMode('login');
-initCloud();
+// ---------- Backup ----------
+function exportData() {
+  const backup = { app: 'Revezo', exportedAt: new Date().toISOString(), ...JSON.parse(JSON.stringify(data)) };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = `revezo-backup-${today()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('Backup baixado.');
+}
+function openBackup() {
+  openSheet({
+    eyebrow: 'DADOS', title: 'Backup e restauração',
+    html: `<p class="muted">Guarde uma cópia da sua rotina em um arquivo. Ele fica no seu aparelho; trate-o como um documento pessoal.</p>
+      <div class="sheet-actions"><button type="button" class="btn btn-night" data-sheet="export">Exportar backup (.json)</button>
+      <label class="btn btn-sand" for="restoreFile">Restaurar de um arquivo</label><input type="file" id="restoreFile" accept="application/json,.json" hidden data-action-change="restore">
+      <button type="button" class="text-btn center" data-sheet="close">Fechar</button></div>`,
+    on: { export: () => exportData() }
+  });
+}
+function restoreFile(input) {
+  const file = input.files && input.files[0]; input.value = '';
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) { toast('Arquivo grande demais para ser um backup do Revezo.'); return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    let raw;
+    try { raw = JSON.parse(reader.result); } catch (e) { toast('Não foi possível ler esse arquivo.'); return; }
+    if (!raw || !['Revezo', 'Minha Rotina'].includes(raw.app) || !raw.settings || !raw.templates) { toast('Esse arquivo não é um backup do Revezo.'); return; }
+    const restored = C.sanitizeData(raw);
+    const when = typeof raw.exportedAt === 'string' && C.isDateStr(raw.exportedAt.slice(0, 10)) ? ` de ${C.fmtDM(raw.exportedAt.slice(0, 10))}` : '';
+    openSheet({
+      eyebrow: 'RESTAURAR', title: `Usar o backup${when}?`,
+      html: `<p class="muted">Seus dados atuais serão substituídos pelo conteúdo do arquivo. Se quiser, exporte uma cópia antes.</p>
+        <div class="sheet-actions"><button type="button" class="btn btn-night" data-sheet="ok">Substituir meus dados</button><button type="button" class="btn btn-sand" data-sheet="close">Cancelar</button></div>`,
+      on: { ok: () => { const prevName = data.settings.name; data = restored; if (!data.settings.name) data.settings.name = prevName; tplTab = null; save(); closeSheet(); renderAll(); toast('Backup restaurado.'); } }
+    });
+  };
+  reader.readAsText(file);
+}
 
+// ---------- Excluir conta ----------
+function resetDeleteForm() {
+  $('deletePassword').value = ''; $('deleteConfirm').checked = false; setMsg('deleteMsg', '');
+  $('excluirTitle').textContent = mode === 'local' ? 'Apagar dados.' : 'Excluir conta.';
+  $('deleteSubmit').textContent = mode === 'local' ? 'Apagar meus dados' : 'Excluir minha conta';
+  updateDeleteButton();
+}
+function updateDeleteButton() {
+  $('deleteSubmit').disabled = !($('deleteConfirm').checked && (mode === 'local' || $('deletePassword').value.length > 0));
+}
+async function submitDelete(e) {
+  e.preventDefault();
+  if ($('deleteSubmit').disabled) return;
+  if (mode === 'local') {
+    store.del(K.local); store.del(K.legacy); LEGACY_KEYS.forEach(store.del);
+    data = C.emptyData(); currentView = 'hoje'; showScreen('welcome'); toast('Seus dados foram apagados deste aparelho.');
+    return;
+  }
+  const u = auth && auth.currentUser; if (!u) return;
+  const btn = $('deleteSubmit'); btn.disabled = true; setMsg('deleteMsg', 'Excluindo…');
+  try {
+    const cred = firebase.auth.EmailAuthProvider.credential(u.email, $('deletePassword').value);
+    await u.reauthenticateWithCredential(cred);
+    const uid = u.uid;
+    if (unsub) { unsub(); unsub = null; }
+    clearTimeout(writeTimer); writePending = false; cloudReady = false;
+    await docRef(uid).delete();
+    await u.delete();
+    [K.data(uid), K.base(uid), K.pending(uid), K.legacyUser(uid)].forEach(store.del);
+    data = C.emptyData(); currentView = 'hoje';
+    toast('Conta e dados excluídos.');
+  } catch (err) {
+    const m = {
+      'auth/wrong-password': 'Senha incorreta.', 'auth/invalid-credential': 'Senha incorreta.', 'auth/missing-password': 'Digite sua senha.',
+      'auth/too-many-requests': AUTH_MSG['auth/too-many-requests'], 'auth/network-request-failed': AUTH_MSG['auth/network-request-failed'],
+      'auth/requires-recent-login': 'Por segurança, saia e entre de novo antes de excluir.'
+    };
+    setMsg('deleteMsg', m[err && err.code] || 'Não foi possível excluir agora. Confira sua conexão e tente de novo.', true);
+    if (user && !unsub && auth.currentUser) startCloud();
+    btn.disabled = false;
+  }
+}
+function renderPrivacy() {
+  const link = $('contactLink');
+  if (CONTACT_EMAIL) { link.href = 'mailto:' + encodeURIComponent(CONTACT_EMAIL).replace('%40', '@'); $('contactLabel').textContent = CONTACT_EMAIL; link.hidden = false; }
+  else { link.removeAttribute('href'); link.setAttribute('aria-disabled', 'true'); $('contactLabel').textContent = 'Em breve'; }
+}
 
+// ============================================================
+// Folha inferior e avisos
+// ============================================================
+let sheetHandlers = {};
+function openSheet({ eyebrow, title, html, on, focus }) {
+  const sh = $('sheet');
+  $('sheetEyebrow').textContent = eyebrow || '';
+  $('sheetTitle').textContent = title || '';
+  $('sheetBody').innerHTML = html;
+  sheetHandlers = on || {};
+  if (!sh.open) sh.showModal();
+  const f = focus && $('sheetBody').querySelector(focus);
+  (f || $('sheetBody').querySelector('button,input,select')).focus();
+}
+function closeSheet() { const sh = $('sheet'); if (sh.open) sh.close(); sheetHandlers = {}; }
+let toastTimer = null;
+function toast(text, actionLabel, fn) {
+  const el = $('toast'), btn = $('toastAction');
+  $('toastText').textContent = text;
+  btn.hidden = !actionLabel; btn.textContent = actionLabel || '';
+  btn.onclick = actionLabel ? () => { el.hidden = true; fn(); } : null;
+  el.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, actionLabel ? 6000 : 3200);
+}
 
+// ============================================================
+// Eventos (delegação; sem handlers inline)
+// ============================================================
+const ACTIONS = {
+  'go-signup': () => { setMsg('signupMsg', ''); showScreen('signup'); },
+  'go-login': () => { setMsg('loginMsg', ''); showScreen('login'); },
+  'go-welcome': () => { onboardingActive = false; showScreen('welcome'); },
+  'reset-password': resetPassword,
+  'onb-mode-next': onbModeNext,
+  'onb-back-1': () => { if (mode === 'local' || !user) showScreen('signup'); else toast('Sua conta já foi criada. Continue de onde parou.'); },
+  'onb-back-2': () => goOnbMode(),
+  'onb-preset': el => { onb.preset = el.dataset.value; if (onb.preset !== 'outra') Object.assign(onb, C.PRESETS[onb.preset]); renderOnbScale('preset-' + onb.preset); },
+  'onb-anchor': el => { onb.anchor = el.dataset.value; renderOnbScale('day-' + onb.anchor); },
+  'onb-other': () => { onb.showOther = true; renderOnbScale('anchor'); },
+  'onb-finish': finishOnboarding,
+  'verify-check': verifyCheck,
+  'verify-resend': verifyResend,
+  'sign-out': () => signOut(false),
+  'choice-cloud': () => resolveChoice('cloud'),
+  'choice-device': () => resolveChoice('device'),
+  'choice-empty': () => resolveChoice('empty'),
+  'choice-retry': () => location.reload(),
+  'add-extra': addExtra,
+  'open-date': el => openDate(el.dataset.date),
+  'tpl-add': tplAdd,
+  'tpl-edit': el => tplEdit(el.dataset.id),
+  'tpl-del': el => tplDelete(el.dataset.id),
+  'tpl-suggest': el => tplSuggest(Number(el.dataset.index)),
+  'cal-prev': () => { calM--; if (calM < 0) { calM = 11; calY--; } renderCalendar(); },
+  'cal-next': () => { calM++; if (calM > 11) { calM = 0; calY++; } renderCalendar(); },
+  'cal-day': el => { selectedDate = el.dataset.date; renderCalendar(); const b = $('calGrid').querySelector(`[data-date="${selectedDate}"]`); if (b) b.focus(); },
+  'edit-name': editName,
+  'edit-mode': editMode,
+  'edit-scale': editScale,
+  'edit-anchor': editAnchor,
+  'edit-vacations': editVacations,
+  'backup': openBackup,
+  'export': exportData
+};
+function bindEvents() {
+  document.addEventListener('click', e => {
+    const card = e.target.closest('.card-task[data-task]');
+    if (card) { if (drag.suppressClick) { e.preventDefault(); return; } openMoveSheet(card.dataset.date, card.dataset.task); return; }
+    const nav = e.target.closest('[data-nav]');
+    if (nav && !nav.closest('#sheet')) { e.preventDefault(); navigate(nav.dataset.nav); return; }
+    if (nav) { closeSheet(); navigate(nav.dataset.nav); return; }
+    const act = e.target.closest('[data-action]');
+    if (act && ACTIONS[act.dataset.action]) { ACTIONS[act.dataset.action](act, e); return; }
+    const tab = e.target.closest('#tplTabs [data-tpl]');
+    if (tab) { tplTab = tab.dataset.tpl; renderRotinas(); tab.focus(); }
+  });
+  // escolha do modo (passo 2)
+  $('modeChoices').addEventListener('click', e => {
+    const b = e.target.closest('.choice'); if (!b) return;
+    onb.mode = b.dataset.mode;
+    $$('#modeChoices .choice').forEach(x => x.setAttribute('aria-checked', String(x === b)));
+    syncModeButton();
+  });
+  $('modeChoices').addEventListener('keydown', e => arrowNav(e, '#modeChoices .choice', b => b.click()));
+  $('tplTabs').addEventListener('keydown', e => arrowNav(e, '#tplTabs [data-tpl]', b => b.click()));
+  // campos do passo 3
+  $('onbScaleBody').addEventListener('change', e => {
+    const f = e.target.dataset.onb; if (!f) return;
+    if (f === 'anchor') { if (C.isDateStr(e.target.value)) onb.anchor = e.target.value; }
+    else onb[f] = clamp(e.target.value, onb[f]);
+    renderOnbScale(e.target.dataset.focus);
+  });
+  document.addEventListener('change', e => {
+    const a = e.target.dataset && e.target.dataset.actionChange;
+    if (a === 'override') {
+      const d = e.target.dataset.date;
+      if (C.DAY_TYPES.includes(e.target.value)) data.overrides[d] = e.target.value; else delete data.overrides[d];
+      save(); renderCalendar(); const sel = $('dayCard').querySelector('select'); if (sel) sel.focus();
+    } else if (a === 'restore') restoreFile(e.target);
+  });
+  $('loginForm').addEventListener('submit', submitLogin);
+  $('signupForm').addEventListener('submit', submitSignup);
+  $('deleteForm').addEventListener('submit', submitDelete);
+  $('deleteConfirm').addEventListener('change', updateDeleteButton);
+  $('deletePassword').addEventListener('input', updateDeleteButton);
+  // folha inferior
+  const sh = $('sheet');
+  sh.addEventListener('click', e => {
+    if (e.target === sh) { const r = sh.getBoundingClientRect(); if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) { closeSheet(); return; } }
+    const b = e.target.closest('[data-sheet]'); if (!b) return;
+    if (b.dataset.sheet === 'close') { closeSheet(); return; }
+    const fn = sheetHandlers[b.dataset.sheet]; if (fn) fn(b, e);
+  });
+  sh.addEventListener('submit', e => { e.preventDefault(); const f = e.target.closest('[data-sheet-form]'); const fn = f && sheetHandlers[f.dataset.sheetForm]; if (fn) fn(f); });
+  sh.addEventListener('close', () => { sheetHandlers = {}; });
+  // arrastar
+  $('board').addEventListener('pointerdown', onBoardPointerDown);
+  $('board').addEventListener('contextmenu', e => { if (e.target.closest('.card-task')) e.preventDefault(); });
+  window.addEventListener('pointermove', onPointerMove, { passive: false });
+  window.addEventListener('pointerup', e => endDrag(e, false));
+  window.addEventListener('pointercancel', e => endDrag(e, true));
+  document.addEventListener('touchmove', e => { if (drag.s && drag.s.active) e.preventDefault(); }, { passive: false });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && drag.s && drag.s.active) endDrag(null, true); });
+  // conexão, troca de dia e abas
+  window.addEventListener('online', updateOnline);
+  window.addEventListener('offline', updateOnline);
+  const tick = () => { const t = today(); if (t !== lastToday) { lastToday = t; if (!$('app').hidden) renderAll(); } };
+  setInterval(tick, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+  window.addEventListener('storage', e => { if (mode === 'local' && e.key === K.local && e.newValue) { data = C.sanitizeData(store.get(K.local)); if (!$('app').hidden) renderAll(); } });
+  window.addEventListener('beforeunload', e => { if (mode === 'cloud' && writePending && navigator.onLine) { e.preventDefault(); e.returnValue = ''; } });
+}
+function arrowNav(e, sel, activate) {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  const items = $$(sel), i = items.indexOf(document.activeElement); if (i < 0) return;
+  e.preventDefault();
+  const n = items[(i + (e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length];
+  n.focus(); activate(n);
+}
+
+boot();
+})();
