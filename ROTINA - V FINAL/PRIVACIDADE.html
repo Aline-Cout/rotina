@@ -1,74 +1,16 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-page="PRIVACIDADE.html">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; object-src 'none'; base-uri 'none'">
-<meta name="theme-color" content="#1E3352">
-<title>Aviso de privacidade · Revezo</title>
-<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Instrument+Serif&display=swap">
-<link rel="stylesheet" href="styles.css?v=revezo-1.0.4">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'">
+<meta http-equiv="refresh" content="3; url=https://aline-cout.github.io/PRIVACIDADE.html">
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://aline-cout.github.io/PRIVACIDADE.html">
+<title>Revezo mudou de endereço</title>
+<script src="../redirect.js"></script>
 </head>
-<body class="doc-page">
-<main class="doc">
- <a class="round-btn" href="ROTINA.html" aria-label="Voltar para o app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
- <p class="eyebrow">REVEZO · VERSÃO 1.0</p>
- <h1 class="title">Aviso de privacidade.</h1>
- <p class="hint">Última atualização: 1º de dezembro de 2026 (lembretes)</p>
-
- <div class="card pad">
-  <strong>Em resumo</strong>
-  <ul class="bullets">
-   <li>Guardamos só o que você cria no app e o e-mail da conta.</li>
-   <li>Não vendemos nem compartilhamos seus dados. Não usamos anúncios nem ferramentas de análise.</li>
-   <li>Você pode exportar ou excluir tudo quando quiser, direto no app.</li>
-  </ul>
- </div>
-
- <h2>O que guardamos</h2>
- <p><strong>Dados da conta:</strong> o seu e-mail e o nome pelo qual você quer ser chamado. A senha é gerenciada pelo Firebase Authentication (Google) e nunca fica visível para nós.</p>
- <p><strong>Dados da rotina:</strong> o tipo dos seus dias, a escala, as datas de férias, as tarefas, os horários e o andamento de cada tarefa. O app apaga automaticamente o histórico com mais de cerca de 13 meses.</p>
- <p>O Revezo é uma ferramenta de organização. Evite registrar informações sensíveis, como dados de saúde, de pacientes ou de terceiros.</p>
-
- <h2>Para que usamos</h2>
- <p>Somente para mostrar e sincronizar a sua rotina entre os seus aparelhos, com base na execução do serviço que você pediu ao criar a conta (LGPD, art. 7º, V). Não fazemos perfil, publicidade nem decisões automatizadas.</p>
-
- <h2>Onde os dados ficam</h2>
- <ul class="bullets">
-  <li><strong>Na nuvem:</strong> no Cloud Firestore (Google Firebase), em um documento acessível apenas à sua conta, depois de confirmar o e-mail. Os servidores podem ficar fora do Brasil.</li>
-  <li><strong>No seu aparelho:</strong> uma cópia no armazenamento do navegador, para o app funcionar sem internet. Ao sair da conta com tudo sincronizado, essa cópia é apagada.</li>
-  <li><strong>No backup:</strong> se você exportar, o arquivo fica onde você salvar. Trate-o como um documento pessoal.</li>
- </ul>
- <p>Quem administra o projeto no Firebase tem acesso técnico ao banco de dados, como em qualquer serviço na nuvem, e se compromete a não consultar o conteúdo, exceto para resolver um problema que você pedir.</p>
-
- <h2>Lembretes e agenda</h2>
- <p>Os lembretes são gerados no seu próprio aparelho, a partir dos horários das suas atividades, e só aparecem se você permitir notificações. Nenhum horário é enviado a servidores de notificação. Ao usar “Adicionar à agenda do celular”, o app cria um arquivo de agenda (.ics) que você abre no aplicativo de agenda de sua escolha; a partir daí, valem as regras desse aplicativo.</p>
-
- <h2>Serviços de terceiros</h2>
- <ul class="bullets">
-  <li><strong>GitHub Pages</strong> hospeda o site.</li>
-  <li><strong>Google Firebase</strong> cuida das contas e dos dados sincronizados.</li>
-  <li><strong>Google Fonts</strong> entrega as fontes do app; o seu navegador se conecta aos servidores do Google para baixá-las.</li>
- </ul>
- <p>Esses fornecedores podem registrar dados técnicos, como endereço IP, para operar seus serviços, conforme as políticas de privacidade deles.</p>
-
- <h2>Seus direitos</h2>
- <p>Pela LGPD, você pode confirmar, acessar, corrigir, exportar e excluir seus dados. No app:</p>
- <ul class="bullets">
-  <li><strong>Exportar:</strong> Ajustes › Backup e restauração.</li>
-  <li><strong>Corrigir:</strong> edite qualquer informação diretamente no app.</li>
-  <li><strong>Excluir:</strong> Ajustes › Excluir minha conta. Apagamos a conta, o e-mail e todos os dados sincronizados na hora. Já desinstalou? Use <a href="ROTINA.html#excluir-conta">Excluir conta pela web</a>.</li>
- </ul>
-
- <h2>Segurança</h2>
- <p>A conexão é sempre criptografada (HTTPS). Cada conta só acessa o próprio documento, e o app restringe os scripts que podem rodar na página. Nenhum sistema é infalível: use uma senha só para o Revezo.</p>
-
- <h2>Fale com a gente</h2>
- <p>Dúvidas ou pedidos sobre seus dados: <strong>[SEU E-MAIL DE CONTATO]</strong>. Sugestões podem ser enviadas pelo GitHub, que é público; não inclua dados pessoais.</p>
-
- <p class="fine">O Revezo ajuda a organizar rotinas e não substitui orientação profissional. Se este aviso mudar, a data acima será atualizada.</p>
- <a class="btn btn-night doc-back" href="ROTINA.html">Voltar para o Revezo</a>
-</main>
+<body style="font-family:system-ui,sans-serif;background:#1E3352;color:#F6F3EC;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center">
+<p>O Revezo mudou de endereço.<br><a style="color:#E7E0D1" href="https://aline-cout.github.io/PRIVACIDADE.html">Abrir aline-cout.github.io</a></p>
 </body>
 </html>
