@@ -6,3 +6,7 @@ O app **Revezo** mudou para **https://aline-cout.github.io/** e o código agora 
 Este repositório só guarda o histórico e páginas que redirecionam os links antigos
 (`/rotina/ROTINA - V FINAL/` e `/rotina/ROTINA/`) para o novo endereço. Como o domínio é o
 mesmo, os dados guardados no aparelho continuam valendo.
+
+---
+
+Revezo · Criação de **Aline Coutinho**.
